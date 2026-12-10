@@ -1780,6 +1780,9 @@ static void lyrics_find_sync(bool full) {
 		return;
 	}
 	bool show = full && lyrics_now;
+#if SONIX_SLIM
+	show = false; // no LRCLIB to search in the slim build
+#endif
 	if (!show) {
 		lv_obj_set_hidden(lyrics_find_btn, true);
 		lyrics_find_make_room(NULL);
@@ -1997,8 +2000,14 @@ static void lyrics_settle(void) {
 
 // ---------------------------------------------------------------------------
 // Words from LRCLIB, for a file with none
+//
+// Left out of the slim build (SONIX_SLIM, see the Makefile): it is offline,
+// so a track with no .lrc beside it simply has no lyrics. The search button is
+// never shown and the swipe says "no lyrics found" (see the #else below).
+// player_lyrics_reload() stays: it only re-reads the card.
 // ---------------------------------------------------------------------------
 
+#if !SONIX_SLIM
 typedef struct {
 	char path[1024];
 	char title[256];
@@ -2011,6 +2020,7 @@ typedef struct {
 } lyrics_fetch_t;
 
 static bool lyrics_fetching; // one search at a time
+#endif // !SONIX_SLIM
 
 void player_lyrics_reload(const char *path) {
 	device_state_t state;
@@ -2029,6 +2039,7 @@ void player_lyrics_reload(const char *path) {
 	}
 }
 
+#if !SONIX_SLIM
 static void lyrics_fetched(void *user) {
 	lyrics_fetch_t *job = user;
 	lyrics_fetching = false;
@@ -2232,6 +2243,17 @@ static void lyrics_offer_download(void) {
 	}
 	confirm_show("lyrics_download_title", "lyrics_download_note", "lyrics_download", lyrics_download_cb, NULL);
 }
+#else // SONIX_SLIM
+// The slim build's stand-ins for the two entry points above.
+
+// The search button is never shown (lyrics_find_sync()), so this never runs;
+// it is here because the button is still built and wired to it.
+static void lyrics_find_cb(lv_event_t *e) { (void)e; }
+
+// A swipe to the words of a file that has none: there is nowhere to fetch them
+// from, so just say so. The text is the firmware's own existing string.
+static void lyrics_offer_download(void) { toast_plain("lyrics_not_found"); }
+#endif // SONIX_SLIM
 
 // The swipe that pulls the page in (on the sleeve, right to left) or pushes it
 // out (on the words, left to right). `opening` is the user data. Sideways

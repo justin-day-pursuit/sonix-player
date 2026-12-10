@@ -610,7 +610,10 @@ void gui_init(gui_config_t *cfg) {
 	audiobookcontrols_screen = lv_obj_create(NULL);
 	audiobookscan_screen = lv_obj_create(NULL);
 	chapters_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): LRCLIB lyrics search.
 	lyricsearch_screen = lv_obj_create(NULL);
+#endif
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
 	wireless_screen = lv_obj_create(NULL);
@@ -632,9 +635,12 @@ void gui_init(gui_config_t *cfg) {
 	filespage_screen = lv_obj_create(NULL);
 	textview_screen = lv_obj_create(NULL);
 	imageview_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): the games.
 	gearboypage_screen = lv_obj_create(NULL);
 	gearboyplay_screen = lv_obj_create(NULL);
 	flappybird_screen = lv_obj_create(NULL);
+#endif
 	metronomepage_screen = lv_obj_create(NULL);
 
 	// Persistent topbar that stays above every screen.
@@ -678,11 +684,16 @@ void gui_init(gui_config_t *cfg) {
 	radiopage_init(cfg);
 	dacpage_init(cfg);
 	// After dacpage: the More section points at its pages.
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): the games.
 	gearboyplay_init(cfg);  // before the list: one of its rows leads here
 	gearboysettings_init(cfg); // before the page: its gear opens this
 	gearboypage_init(cfg);
 	flappybird_init(cfg);
+#endif
 	metronomepage_init(cfg);
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): the ebook reader.
 	// before morepage: the books tile opens the shelf, and the shelf opens the
 	// reader.
 	ebookreader_init(cfg);
@@ -690,6 +701,7 @@ void gui_init(gui_config_t *cfg) {
 	ebookmarkspage_init(cfg);
 	ebooksettings_init(cfg); // likewise: the other corner button opens this
 	ebookpage_init(cfg);
+#endif
 	morepage_init(cfg);
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here
 	imageview_init(cfg); // likewise, for a picture
@@ -726,7 +738,9 @@ void gui_init(gui_config_t *cfg) {
 	audiobookextras_init(cfg); // the bookmarks and summary pages
 	audiobooks_init(cfg);
 	chapters_init(cfg);
-	lyricsearch_init(cfg);
+#if !SONIX_SLIM
+	lyricsearch_init(cfg); // left out of the slim build: LRCLIB lyrics search
+#endif
 	trackmenu_init(cfg);
 
 	// The leftward swipe that pulls the player in works on the browsing pages
@@ -757,12 +771,17 @@ void gui_init(gui_config_t *cfg) {
 		language_screen,
 		medialist_screen,  medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, audiobooksettings_screen,
 		queue_screen,	  chapters_screen,		 details_screen,   audiobookcontrols_screen,
-		lyricsearch_screen,
+#if !SONIX_SLIM
+		lyricsearch_screen, // left out of the slim build
+#endif
 		wireless_screen,
 		wifisettings_screen,
 		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,
 		radiopage_screen,  radiolist_screen, radiosearch_screen,
-		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  gearboypage_screen, metronomepage_screen,
+		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  metronomepage_screen,
+#if !SONIX_SLIM
+		gearboypage_screen, // left out of the slim build
+#endif
 	};
 	for (size_t i = 0; i < sizeof(back_swipe_screens) / sizeof(back_swipe_screens[0]); i++) {
 		switcher_attach_back_gesture(back_swipe_screens[i]);

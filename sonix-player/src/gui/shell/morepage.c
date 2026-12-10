@@ -22,16 +22,22 @@ void morepage_init(gui_config_t *cfg) {
 		// GB=1 (see the Makefile).
 		{"gearboy", &icon_menu_gearboy, &gearboypage_screen, NULL},
 #endif
+#if !SONIX_SLIM
+		// Left out of the slim build (SONIX_SLIM, see the Makefile).
 		// An action rather than a screen: the shelf reads the Ebook folder again
 		// every time it is opened, so a book copied onto the card turns up
 		// without a restart.
 		{"books", &icon_menu_books, NULL, ebookpage_open},
+#endif
 		// An action for the same reason the shelf is one: the listing is read
 		// when the page is entered, so a card that changed under the player
 		// shows what is on it now.
 		{"file_explorer", &icon_menu_file_explorer, NULL, filespage_open},
+#if !SONIX_SLIM
+		// Left out of the slim build, with the other game.
 		// An action: the artwork is read from the resource tree on the way in.
 		{"flappy_bird", &icon_menu_flappy_bird, NULL, flappybird_open},
+#endif
 		{"metronome", &icon_menu_metronome, &metronomepage_screen, NULL},
 	};
 

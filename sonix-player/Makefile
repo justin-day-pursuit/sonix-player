@@ -48,6 +48,45 @@ $(error wrong LVGL version)
 endif
 endif
 
+# ---------------------------------------------------------------------------
+# The slim build (Justin's fork)
+#
+# SONIX_SLIM=1, the default here, builds the player without the features this
+# fork does not ship. Their source stays in the tree, untouched, so pulling in
+# upstream changes stays easy; it is simply left out of the build:
+#
+#   games        src/gb (the Game Boy core, all of the C++), gui/gearboy,
+#                system/gearboy, gui/flappybird
+#   ebook        gui/ebook, system/ebook
+#   lyrics       system/library/lrclib.c, gui/nowplaying/lyricsearch.c
+#                (downloading words from LRCLIB; lyrics on the card still show)
+#   scrobbling   system/lastfm, system/listenbrainz and their settings pages
+#
+# What the rest of the player still asks of them is answered by
+# src/system/core/slim_stubs.c ("is a game running?" -- no), and the few menu
+# entries and pages that lead to them are wrapped in `#if !SONIX_SLIM`.
+#
+# `make target SONIX_SLIM=0` builds the full upstream player again.
+#
+# To leave out another file or folder: add it to SLIM_EXCLUDE (a trailing %
+# means "everything under it"), then build. The linker names any function the
+# rest of the player still calls; give it a stand-in in slim_stubs.c, or wrap
+# the call in `#if !SONIX_SLIM`.
+# ---------------------------------------------------------------------------
+SONIX_SLIM ?= 1
+SLIM_EXCLUDE = src/gb/% src/gui/gearboy/% src/system/gearboy/% src/gui/flappybird/% \
+			   src/gui/ebook/% src/system/ebook/% \
+			   src/system/library/lrclib.c src/gui/nowplaying/lyricsearch.c \
+			   src/system/lastfm/% src/system/listenbrainz/% \
+			   src/gui/settings/lastfmsettings.c src/gui/settings/listenbrainzsettings.c
+# The Game Boy core is left out with the games, so its menu entry goes too
+# (morepage.c tests GB_CORE).
+ifeq ($(SONIX_SLIM),1)
+GB_CORE = 0
+else
+GB_CORE = 1
+endif
+
 # Compile flags.
 #
 #   -DLV_CONF_INCLUDE_SIMPLE=1  lets lv_conf.h be included as "lv_conf.h".
@@ -57,7 +96,8 @@ endif
 #                               readdir()/stat() fail with EOVERFLOW on an inode
 #                               or offset wider than 32 bits, which an exFAT
 #                               card produces routinely.
-CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1
+CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 \
+		 -DGB_CORE=$(GB_CORE) -DSONIX_SLIM=$(SONIX_SLIM)
 # On the host the audio libraries are the system ones (libopusfile-dev,
 # libwavpack-dev); on the target they are the ones this Makefile builds below.
 # opusfile.h includes <opus_multistream.h> unprefixed, so the opus/ directory
@@ -213,7 +253,12 @@ AUDIO_LIBS = $(OPUSFILE_LIB) $(OPUS_LIB) $(OGG_LIB) $(WAVPACK_LIB)
 
 # Source files. src/gb holds a .c as well (the miniz shell) alongside the C++
 # core, so both searches reach into it.
+#
+# The slim build leaves out SLIM_EXCLUDE (see the top of this file).
 APP_SRCS := $(shell find src -name '*.c')
+ifeq ($(SONIX_SLIM),1)
+APP_SRCS := $(filter-out $(SLIM_EXCLUDE),$(APP_SRCS))
+endif
 LVGL_SRCS = $(shell find $(LVGL_DIR)/src -type f -name '*.c')
 
 # The C++ here is the Game Boy core under src/gb/core plus its facade. Separate
@@ -222,6 +267,15 @@ LVGL_SRCS = $(shell find $(LVGL_DIR)/src -type f -name '*.c')
 APP_CXX_SRCS := $(shell find src/gb -name '*.cpp')
 HOST_LD = $(CXX)
 TARGET_LD = $(CROSS_CXX)
+# Without the games there is no C++ left: the player links as plain C, so
+# libstdc++ stays out of it. libgcc is still linked in statically, as before,
+# because the device's own libgcc_s is older than this toolchain's.
+ifeq ($(SONIX_SLIM),1)
+APP_CXX_SRCS :=
+HOST_LD = $(CC)
+TARGET_LD = $(CROSS_CC)
+GB_LDFLAGS = -static-libgcc
+endif
 
 # Object files
 HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(APP_CXX_SRCS:src/%.cpp=build_host/%.opp) \

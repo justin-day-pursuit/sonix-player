@@ -232,9 +232,33 @@ take minutes. Each run attaches `sonix_player`, `sonix_launch` and
 gh run download --repo justin-day-pursuit/sonix-player <run-id>
 ```
 
-To try the build on the device, put `sonix_player` on the root of the microSD
-card and turn on Developer options > Run dev build from microSD. The `.upt` is
-still packed locally with `sonix-packer/`.
+To try the build on the device, put `sonix_player` on the root of a FAT32
+microSD card and turn on Developer options > Run dev build from microSD (to
+reveal Developer options, tap Settings > System > About > Build number five
+times). The `.upt` is still packed locally with `sonix-packer/`.
+
+**Is the dev build the one running?** Settings > System > About shows
+`dev <commit>` as the Build number when the player was started from the card,
+and the firmware's own stamp when it is the installed player. The commit is the
+one the binary was built from, so two test builds can be told apart.
+
+### The slim build (this fork)
+
+This fork builds a smaller, offline player by default (`SONIX_SLIM=1` in
+`sonix-player/Makefile`). Left out so far:
+
+| feature | what goes |
+|---|---|
+| Games | Gearboy (Game Boy emulator, the only C++ in the player) and Flappy Bird; their tiles on the More page |
+| Ebook reader | the reader and its More tile |
+| Lyrics download | the LRCLIB search; lyrics in an `.lrc` beside the file still show |
+| Scrobbling | Last.fm and ListenBrainz, and their rows in Settings > Music; play counts are still kept |
+
+Their source stays in the tree unchanged, so upstream changes still merge
+cleanly. The Makefile leaves the files out (`SLIM_EXCLUDE`),
+`src/system/core/slim_stubs.c` answers the few questions the rest of the player
+still asks them, and the menu entries are wrapped in `#if !SONIX_SLIM`.
+`make target SONIX_SLIM=0` builds the full upstream player.
 
 ### The ABI check
 

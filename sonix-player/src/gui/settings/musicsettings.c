@@ -1899,11 +1899,14 @@ void musicsettings_init(gui_config_t *cfg) {
 	build_nowplaying_page(cfg);
 	settingsrow_add(container, "musicsettings_now_playing", NULL, switch_screen_cb, nowplaying_screen);
 
+#if !SONIX_SLIM
+	// The scrobblers, left out of the slim build (SONIX_SLIM, see the Makefile).
 	lastfmsettings_init(cfg);
 	settingsrow_add(container, "lastfm", NULL, switch_screen_cb, lastfmsettings_screen());
 
 	listenbrainzsettings_init(cfg);
 	settingsrow_add(container, "listenbrainz", NULL, switch_screen_cb, listenbrainzsettings_screen());
+#endif
 
 	settingsrow_heading(container, "musicsettings_section_playback");
 	build_playback_page(cfg);
