@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#include "build_gen/build_id.h"
 
 #include "lvgl/lvgl.h"
 
@@ -155,6 +158,45 @@ static void sd_refresh(void) {
 
 static int build_taps;
 
+// Where the firmware installs the player. Anything else is a dev build:
+// sonix_player.sh copies one off the microSD card to /tmp/sonix_player and runs
+// it from there when "Run dev build from microSD" is on.
+#define INSTALLED_PLAYER "/usr/bin/sonix_player"
+
+// True when the running binary is not the installed one. Asked of the kernel
+// (/proc/self/exe is the file this process was started from), so it cannot be
+// fooled by the flag file being on while the copy failed. Never on the host
+// build, which has no installed player to differ from.
+static bool running_dev_build(void) {
+#ifdef HOST_BUILD
+	return false;
+#else
+	char exe[256];
+	ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	if (len <= 0) {
+		return false; // cannot tell: say nothing rather than guess
+	}
+	exe[len] = '\0';
+	return strcmp(exe, INSTALLED_PLAYER) != 0;
+#endif
+}
+
+// The text for the Build number row. The installed player shows the stamp the
+// packer wrote into system-info.json. A dev build shows "dev <commit>" instead
+// (the commit it was built from, see SONIX_COMMIT in the Makefile), because the
+// firmware's stamp describes the installed player, not the one running. The
+// language files live in the firmware too, so this text is deliberately not a
+// translated key: a dev build may be running on a firmware that lacks one.
+static const char *build_number_text(void) {
+	static char text[64];
+	if (running_dev_build()) {
+		snprintf(text, sizeof(text), "dev %s", SONIX_COMMIT);
+		return text;
+	}
+	const char *build = sysinfo_build_version();
+	return build[0] ? build : "\xE2\x80\x94"; // em dash
+}
+
 bool systempage_devoptions_unlocked(void) { return config_get_int("system", "devoptions_unlocked", 0) != 0; }
 
 static void build_tapped_cb(lv_event_t *e) {
@@ -283,8 +325,7 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	// Five taps reveal the developer options.
 	lv_obj_t *build_value = NULL;
 	settingsrow_add(container, "system_build_number", &build_value, build_tapped_cb, NULL);
-	const char *build = sysinfo_build_version();
-	lv_label_set_text(build_value, build[0] ? build : "\xE2\x80\x94");
+	lv_label_set_text(build_value, build_number_text());
 
 	lv_obj_add_event_cb(sysinfo_screen, sysinfo_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(sysinfo_screen);
