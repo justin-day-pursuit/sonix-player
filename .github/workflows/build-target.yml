@@ -66,12 +66,14 @@ jobs:
 
       # The host tools rockboxdev.sh and the Makefile ask for (see README,
       # "Building for the device"), plus the maths libraries GCC is built with.
+      # libtool-bin is the package with the `libtool` command itself, which
+      # rockboxdev.sh checks for; plain `libtool` only brings libtoolize.
       - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential git pkg-config wget curl patch xz-utils bzip2 \
-            texinfo bison flex gawk autoconf automake libtool python3 rsync file \
+            texinfo bison flex gawk autoconf automake libtool libtool-bin python3 rsync file \
             libgmp-dev libmpfr-dev libmpc-dev
 
       # The cross toolchain, if an earlier run already built it. The key
