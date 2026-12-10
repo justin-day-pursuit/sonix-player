@@ -1,0 +1,160 @@
+# Builds the device binaries (sonix_player, sonix_launch) on GitHub's machines,
+# so nothing has to be compiled on the Mac.
+#
+# How it fits together:
+#   1. A fresh Ubuntu machine installs the tools the MIPS cross toolchain needs.
+#   2. The toolchain (about 2 GB, ~1 hour to build) and the static libraries
+#      built with it are restored from GitHub's cache when they are there, and
+#      built and saved when they are not. Only the first run, or a change to
+#      rockboxdev/, pays for that hour.
+#   3. `make target` compiles the player. It also checks the binary against the
+#      device's glibc 2.22 and refuses one that would boot loop.
+#   4. The binaries are attached to the run as a download ("artifact").
+#
+# To use the result: open the run on GitHub (or `gh run download <run-id>`),
+# copy sonix_player to the root of the microSD card, and turn on
+# Settings > Developer options > Run dev build from microSD on the R1.
+# The .upt is still packed on the Mac with sonix-packer/, because the stock
+# HiBy firmware it starts from must not go into this public repository.
+#
+# Maintenance notes for a non-specialist:
+#   - To start a build by hand: GitHub > Actions > "Build device binaries" >
+#     "Run workflow", or `gh workflow run build-target.yml --ref <branch>`.
+#   - If the toolchain ever needs rebuilding from scratch, change TOOLCHAIN_CACHE_VERSION.
+#   - If a library version changes in sonix-player/Makefile (FreeType, Opus,
+#     WavPack...), change LIBS_CACHE_VERSION so the libraries are rebuilt.
+
+name: Build device binaries
+
+on:
+  # Every push to one of Justin's custom branches builds, but only when the
+  # player's code or this file changed.
+  push:
+    branches:
+      - "custom/**"
+    paths:
+      - "sonix-player/**"
+      - ".github/workflows/build-target.yml"
+  # The "Run workflow" button, for building any branch on demand.
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the build still running for it.
+concurrency:
+  group: build-target-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TOOLCHAIN_CACHE_VERSION: v1
+  LIBS_CACHE_VERSION: v1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    # The first run builds GCC and glibc from source; later runs take minutes.
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: sonix-player
+
+    steps:
+      # The repository's files, on the branch that was pushed.
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      # The host tools rockboxdev.sh and the Makefile ask for (see README,
+      # "Building for the device"), plus the maths libraries GCC is built with.
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git pkg-config wget curl patch xz-utils bzip2 \
+            texinfo bison flex gawk autoconf automake libtool python3 rsync file \
+            libgmp-dev libmpfr-dev libmpc-dev
+
+      # The cross toolchain, if an earlier run already built it. The key
+      # changes whenever the toolchain script or its patches change.
+      - name: Restore the cross toolchain
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: sonix-player/rockbox-toolchain
+          key: toolchain-${{ env.TOOLCHAIN_CACHE_VERSION }}-${{ runner.os }}-${{ hashFiles('sonix-player/rockboxdev/**') }}
+
+      # Only when nothing was restored: builds binutils, GCC 9.5, glibc 2.27
+      # and the Bluetooth libraries into rockbox-toolchain/. About an hour.
+      - name: Build the cross toolchain
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        run: ./rockboxdev/rockboxdev.sh
+
+      # Saved straight away rather than at the end of the job, so a later
+      # compile error does not throw away an hour of toolchain build.
+      - name: Save the cross toolchain
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: sonix-player/rockbox-toolchain
+          key: ${{ steps.toolchain-cache.outputs.cache-primary-key }}
+
+      # FreeType and the audio libraries (Ogg, Opus, opusfile, WavPack), built
+      # static with the toolchain above. Tied to the toolchain's key, because a
+      # new toolchain means they must be built again with it.
+      - name: Restore the static libraries
+        id: libs-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            sonix-player/freetype-target
+            sonix-player/audio-target
+          key: libs-${{ env.LIBS_CACHE_VERSION }}-${{ runner.os }}-${{ hashFiles('sonix-player/rockboxdev/**') }}
+
+      # make decides what to rebuild by comparing file times: a library older
+      # than the compiler it was built with gets built again. The two caches
+      # can come from different runs, so the compiler is stamped with one time
+      # and every restored library with the second after it -- all of them the
+      # same second, so none counts as older than another.
+      - name: Mark restored files as up to date
+        run: |
+          now=$(date +%s)
+          gcc_bin=rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-gcc
+          [ -x "$gcc_bin" ] && touch -d "@$now" "$gcc_bin"
+          find freetype-target audio-target -name '*.a' -exec touch -d "@$((now + 1))" {} + 2>/dev/null || true
+
+      # The player itself: the libraries first if they were not restored, then
+      # every source file, the link, the glibc check and the strip.
+      - name: Build sonix_player and sonix_launch
+        run: make target -j"$(nproc)"
+
+      - name: Save the static libraries
+        if: steps.libs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            sonix-player/freetype-target
+            sonix-player/audio-target
+          key: ${{ steps.libs-cache.outputs.cache-primary-key }}
+
+      # A short report in the run's log: what was built, how big, from which commit.
+      - name: Describe the build
+        run: |
+          file sonix_player sonix_launch
+          ls -l sonix_player sonix_player_debug sonix_launch
+          echo "commit: ${GITHUB_SHA}" | tee build-info.txt
+          echo "branch: ${GITHUB_REF_NAME}" | tee -a build-info.txt
+          sha256sum sonix_player sonix_launch | tee -a build-info.txt
+
+      # The download. sonix_player goes on the SD card; sonix_player_debug is
+      # the same build with symbols, for reading a crash log's addresses.
+      - name: Upload the binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonix-player-r1-${{ github.sha }}
+          path: |
+            sonix-player/sonix_player
+            sonix-player/sonix_launch
+            sonix-player/sonix_player_debug
+            sonix-player/build-info.txt
+          retention-days: 30
+          if-no-files-found: error

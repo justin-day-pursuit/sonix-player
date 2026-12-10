@@ -213,6 +213,29 @@ Everything the device does not already carry is linked statically, so the
 result is one file to copy across with nothing to install beside it. The same
 file goes into both images.
 
+### Building in GitHub Actions (this fork)
+
+This fork builds the device binaries on GitHub's machines with
+`.github/workflows/build-target.yml`, so a Mac needs no cross toolchain. It runs
+on every push to a `custom/**` branch that touches `sonix-player/`. To run it
+yourself, use the "Run workflow" button on the Actions tab, or:
+
+```bash
+gh workflow run build-target.yml --repo justin-day-pursuit/sonix-player --ref custom/slim-harmonic
+```
+
+The first run builds the toolchain (about an hour) and caches it. Later runs
+take minutes. Each run attaches `sonix_player`, `sonix_launch` and
+`sonix_player_debug` as a download:
+
+```bash
+gh run download --repo justin-day-pursuit/sonix-player <run-id>
+```
+
+To try the build on the device, put `sonix_player` on the root of the microSD
+card and turn on Developer options > Run dev build from microSD. The `.upt` is
+still packed locally with `sonix-packer/`.
+
 ### The ABI check
 
 The link is followed by a `readelf` pass that fails the build if the binary
