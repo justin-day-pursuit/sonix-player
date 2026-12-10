@@ -68,13 +68,17 @@ jobs:
       # "Building for the device"), plus the maths libraries GCC is built with.
       # libtool-bin is the package with the `libtool` command itself, which
       # rockboxdev.sh checks for; plain `libtool` only brings libtoolize.
+      # The glib step regenerates glib 2.46's configure script, which needs
+      # gtk-doc's macros (gtk-doc-tools) and gettext, and cross-compiling glib
+      # needs the build machine's own glib tools (libglib2.0-dev-bin).
       - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential git pkg-config wget curl patch xz-utils bzip2 \
             texinfo bison flex gawk autoconf automake libtool libtool-bin python3 rsync file \
-            libgmp-dev libmpfr-dev libmpc-dev
+            libgmp-dev libmpfr-dev libmpc-dev \
+            gtk-doc-tools gettext autopoint libglib2.0-dev-bin
 
       # The cross toolchain, if an earlier run already built it. The key
       # changes whenever the toolchain script or its patches change.
@@ -90,6 +94,33 @@ jobs:
       - name: Build the cross toolchain
         if: steps.toolchain-cache.outputs.cache-hit != 'true'
         run: ./rockboxdev/rockboxdev.sh
+
+      # Only when the toolchain build failed: rockboxdev.sh writes each stage's
+      # output to its own log file on the build machine and prints only the
+      # file's name. This prints the end of each log into the run's page, and
+      # attaches all of them as a download, so the cause can be read without
+      # guessing.
+      - name: Show the toolchain build logs
+        if: failure() && steps.toolchain-cache.outputs.cache-hit != 'true'
+        run: |
+          for log in tmp/rbdev-build/build-*.log; do
+            [ -f "$log" ] || continue
+            echo "::group::$log (last 80 lines)"
+            tail -n 80 "$log"
+            echo "::endgroup::"
+          done
+          # The stage that failed, shown again outside any group.
+          last=$(ls -t tmp/rbdev-build/build-*.log 2>/dev/null | head -1)
+          [ -n "$last" ] && { echo "=== failed stage: $last"; tail -n 60 "$last"; }
+
+      - name: Upload the toolchain build logs
+        if: failure() && steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-logs-${{ github.run_id }}
+          path: sonix-player/tmp/rbdev-build/build-*.log
+          retention-days: 14
+          if-no-files-found: ignore
 
       # Saved straight away rather than at the end of the job, so a later
       # compile error does not throw away an hour of toolchain build.
