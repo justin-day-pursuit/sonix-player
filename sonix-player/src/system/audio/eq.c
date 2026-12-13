@@ -55,12 +55,6 @@ static char peq_preset_dir[512];
 static volatile int mseb_enabled;
 static volatile unsigned settings_version = 1;
 
-// The guided sound setup's hold on the graphic equaliser's level (see
-// eq_hold_pregain in eq.h): while on, the automatic headroom of the graphic
-// curve is replaced by this fixed figure, in tenths of a dB.
-static volatile int pregain_hold;
-static volatile int pregain_hold_tenths;
-
 // Soundfield: on/off and the stereo width in hundredths (100 = untouched).
 // It sits outside `settings_version` on purpose -- it has no coefficients to
 // rebuild, the audio thread just reads the two numbers per buffer.
@@ -1715,7 +1709,6 @@ static float mseb_auto_preamp_db(int rate) {
 static void filters_rebuild(int rate) {
 	bool rate_changed = rate != built_rate;
 	double max_boost = 0;
-	double peq_boost = 0; // the parametric's own, for the setup's hold below
 	int active = 0;
 
 	// MSEB's gains stay out of max_boost: its level is settled by its own
@@ -1768,9 +1761,6 @@ static void filters_rebuild(int rate) {
 			if (gain > max_boost) {
 				max_boost = gain;
 			}
-			if (gain > peq_boost) {
-				peq_boost = gain;
-			}
 		}
 	}
 
@@ -1793,12 +1783,6 @@ static void filters_rebuild(int rate) {
 	// of the full headroom.
 	double manual = peq_enabled ? (double)peq_preamp_tenths / 10.0 : 0.0;
 	pregain_target = (float)pow(10.0, headroom_db(max_boost, manual) / 20.0);
-	if (pregain_hold) {
-		// The setup decides the graphic curve's share itself, so two options
-		// it compares play at matched loudness; the parametric keeps its own
-		// clip guard underneath.
-		pregain_target = (float)pow(10.0, (headroom_db(peq_boost, manual) + pregain_hold_tenths / 10.0) / 20.0);
-	}
 	if (rate_changed) {
 		pregain = pregain_target;
 		mseb_pregain = mseb_pregain_target;
@@ -1866,15 +1850,6 @@ int peq_response_tenths(int freq, int sample_rate) {
 // measured on the unit circle -- and the page has no track in front of it; the
 // caveat below about slower files covers the difference.
 #define EQ_HEADROOM_REFERENCE_RATE 44100
-
-void eq_hold_pregain(bool on, int tenths) {
-	if (tenths > 0) {
-		tenths = 0; // a hold only ever turns down: it is a clip guard first
-	}
-	pregain_hold_tenths = tenths;
-	pregain_hold = on ? 1 : 0;
-	settings_version++;
-}
 
 int eq_auto_headroom_tenths(void) {
 	double max_boost = 0;
@@ -2134,7 +2109,7 @@ static void chain_run_pass(int n, int channels, float step) {
 }
 
 static bool process_prepare(int frame_count, int channels, int sample_rate) {
-	if ((!eq_enabled && !mseb_enabled && !peq_enabled && !pregain_hold) || frame_count <= 0 || sample_rate <= 0) {
+	if ((!eq_enabled && !mseb_enabled && !peq_enabled) || frame_count <= 0 || sample_rate <= 0) {
 		return false;
 	}
 	if (channels > EQ_MAX_CHANNELS) {

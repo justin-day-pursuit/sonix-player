@@ -47,8 +47,4 @@ void musicsettings_set_high_gain(bool enabled);
 bool musicsettings_gapless_enabled(void);
 void musicsettings_set_gapless_enabled(bool enabled);
 
-// Puts every sound page's controls back in step with the engine, after a sound
-// profile changed many settings at once.
-void musicsettings_refresh_sound(void);
-
 #endif /* MUSICSETTINGS_H */

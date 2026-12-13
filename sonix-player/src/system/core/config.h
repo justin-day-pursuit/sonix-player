@@ -37,14 +37,6 @@ void config_set_bool(const char *section, const char *key, bool value);
 // the file could not be written (read-only filesystem, no space).
 bool config_save(void);
 
-// Holds config_save() back while many settings change at once, then writes the
-// file a single time. Used when a sound profile is applied: twenty-odd effect
-// setters each save on their own, and without the hold that is twenty rewrites
-// of the settings file for one tap. Calls nest; pass true to start holding and
-// false to release, and the file is written when the last hold is released.
-// Interface thread only.
-void config_hold_saves(bool hold);
-
 // Where the settings are being kept, or NULL if config_init() was never called.
 const char *config_path(void);
 

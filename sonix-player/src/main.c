@@ -39,7 +39,6 @@
 #include "src/system/core/lang.h"
 #include "src/system/device/led.h"
 #include "src/system/audio/eq.h"
-#include "src/system/audio/soundprofile.h"
 #include "src/system/audio/headset.h"
 #include "src/system/input/keymap.h"
 #include "src/system/streaming/qobuz.h"
@@ -2125,9 +2124,6 @@ int main(int argc, char **argv) {
 	mseb_presets_set_dir(gui_cfg.sd_root_path);
 	eq_presets_set_dir(gui_cfg.sd_root_path);
 	peq_presets_set_dir(gui_cfg.sd_root_path);
-	// After the presets: the profiles live beside them on the card, and the one
-	// in use is read back so the profile page can tell whether it was changed.
-	soundprofile_init(gui_cfg.sd_root_path);
 
 	// The music index, beside the thumbnails. Same schema as the stock
 	// player's, so the two can read each other's database.
