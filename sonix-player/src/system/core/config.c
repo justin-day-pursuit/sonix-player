@@ -299,4 +299,24 @@ bool config_store_save(config_store_t *store) {
 	return true;
 }
 
-bool config_save(void) { return config_store_save(&g_main); }
+// How many callers are holding saves back (see config_hold_saves in config.h).
+// Only the interface thread changes it; a save asked for from another thread
+// while it is above zero is simply done when the hold ends.
+static int hold_depth;
+
+bool config_save(void) {
+	if (hold_depth > 0) {
+		return true; // written once, when the last hold is released
+	}
+	return config_store_save(&g_main);
+}
+
+void config_hold_saves(bool hold) {
+	if (hold) {
+		hold_depth++;
+		return;
+	}
+	if (hold_depth > 0 && --hold_depth == 0) {
+		config_store_save(&g_main);
+	}
+}

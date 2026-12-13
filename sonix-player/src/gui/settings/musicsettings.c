@@ -31,6 +31,7 @@
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/audio/eq.h"
 #include "src/system/audio/harmonic.h"
+#include "src/gui/audio/profilepage.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/decode/decode.h"
 #include "src/system/audio/replaygain.h"
@@ -1130,8 +1131,14 @@ static void refresh_active_chevrons(void) {
 	settingsrow_chevron_active(vlimit_row, volume_limit_enabled());
 }
 
+// The Sound profiles row says which profile is in use.
+static lv_obj_t *profiles_value;
+
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
+	if (profiles_value) {
+		lv_label_set_text(profiles_value, profilepage_active_text());
+	}
 	refresh_filter_checks();
 	// Back from either page: the chevron follows what was left switched on.
 	refresh_active_chevrons();
@@ -1954,6 +1961,24 @@ static void musicsettings_loaded_cb(lv_event_t *e) {
 	rg_refresh();
 }
 
+// A sound profile was applied (system/audio/soundprofile.c): every setting on
+// these pages may have changed at once, so each page puts its switches and
+// sliders back where the engine now is. Cheap, and safe whether or not any of
+// them is on screen.
+void musicsettings_refresh_sound(void) {
+	soundfield_refresh();
+	crossfeed_refresh();
+	balance_refresh();
+	harmonic_refresh();
+	refresh_mseb_sliders_values();
+	refresh_filter_checks();
+	refresh_active_chevrons();
+	eqpage_refresh();
+	if (profiles_value) {
+		lv_label_set_text(profiles_value, profilepage_active_text());
+	}
+}
+
 void musicsettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(musicsettings_screen, cfg, "music");
 
@@ -2004,6 +2029,11 @@ void musicsettings_init(gui_config_t *cfg) {
 	rg_track_when_shuffled_pill =
 		settingsrow_pill(rg_pills, "track_when_shuffled", REPLAYGAIN_TRACK_WHEN_SHUFFLED, rg_pick_cb);
 	rg_refresh();
+
+	// Sound profiles first: a profile is all of the settings below at once,
+	// switched by hand or by itself when the output changes.
+	profilepage_init(cfg);
+	settingsrow_add(container, "soundprofile_title", &profiles_value, switch_screen_cb, profilepage_screen());
 
 	eqpage_init(cfg);
 	eq_screen = eqpage_screen();

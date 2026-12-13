@@ -285,6 +285,65 @@ turning one half down shifts the waveform's average with the music's loudness,
 and the R1 drives headphones directly. It runs last in the chain, never in
 bit-perfect mode or on DSD, and is saved as `[harmonic] enabled` and `level`.
 
+**Sound profiles** (Settings > Music > Sound profiles). A profile is every
+setting that shapes the sound, saved under a name: graphic EQ, PEQ, MSEB,
+soundfield, crossfeed, mono, balance, Harmonic and the DAC filter. Volume and
+gain are left out on purpose, since the player already keeps a volume per
+output. The page shows what the sound is playing through, which profile is in
+use, and whether it has been changed since it was saved (with Save and Revert).
+Every profile has its own page to use it, give it to the current output, save
+the current sound into it, change its hearing-correction strength, run the
+setup again or delete it.
+
+**Guided setup**, in the spirit of Soundcore's HearID. In a few minutes it
+builds a profile for the listener and the device they are using:
+
+1. It detects the output and asks what kind of device it is (earbuds,
+   headphones, or speaker/amplifier).
+2. The listener sets their usual volume on a song they know.
+3. Hearing check, for headphones and earbuds only. Soft pulsed beeps at 250 Hz
+   to 8 kHz rise in each ear until the listener taps. Each pitch is measured
+   twice, and three times if the two answers disagree. The results are
+   compared with the ISO 226 threshold curve and with the listener's own
+   median, so the headphones' loudness and the volume cancel out. The pitches
+   they needed louder are lifted by half the difference (the half-gain rule
+   hearing-aid fitting starts from), capped at 4 to 9 dB, and never cut. A
+   left/right difference of 3 dB or more becomes a balance correction of half
+   that difference. The tones bypass every effect (`tonegen.c`).
+4. Listening choices on the listener's own music: blind A/B ("Option 1" or
+   "Option 2", the sides picked at random) for bass, treble, vocals, warmth
+   (Harmonic) and space (crossfeed on headphones, stereo width on speakers).
+   Each choice takes at most two questions.
+5. Review: the curve, a strength slider for the hearing correction, a name,
+   and "use automatically for this output".
+
+The arithmetic is in `src/system/audio/soundtune.c`, and its constants are
+explained where they are defined. To test it on a computer:
+
+```bash
+cc -I sonix-player -o /tmp/test-soundtune tools/test-soundtune.c sonix-player/src/system/audio/soundtune.c && /tmp/test-soundtune
+```
+
+The engine EQ is stereo-linked, so a difference between the ears becomes
+balance and the curve is the average of both ears. This is a listening aid,
+not a medical hearing test.
+
+**Automatic switching by output.** Each output can have its own profile. Every
+Bluetooth device is told apart by its address and every USB DAC by its name.
+The headphone socket, line out, and a fallback for any other output each get
+one entry; the socket cannot tell one pair of headphones from another. When the
+output changes, the player applies that output's profile and shows a short
+notice. Edits made while a profile is in use are saved into it before the next
+one takes over. The first time a new Bluetooth device or USB DAC plays, the
+player offers to set up a profile for it. Automatic switching can be turned off
+on the page. Where things are kept:
+
+```text
+<card>/.local/profiles/<name>.profile   one plain-text file per profile
+<card>/.local/profiles/routes.ini       which output uses which profile
+device_config.ini [profiles]            active = <name>, auto_switch = 1
+```
+
 **Effects on Bluetooth receiver audio.** Music sent from a phone to the R1
 (Bluetooth receiver) now goes through the same effects as a file on the card,
 in the same order: equaliser with PEQ and MSEB, soundfield, crossfeed, mono,
