@@ -1018,6 +1018,61 @@ static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *pl
 // has no business writing to the card.
 #define QP_LAYOUT_VERSION 4
 
+// The buttons this build has at all. The slim build (SONIX_SLIM, see the
+// Makefile) has no network and no podcasts, so Wi-Fi, AirPlay, SonixLink, DLNA,
+// Wi-Fi transfer and the podcast sleep timer are neither in the panel nor in
+// the list of unused buttons on Settings > More > Control centre.
+static bool button_offered(int button) {
+#if SONIX_SLIM
+	switch (button) {
+	case QP_BTN_WIFI:
+	case QP_BTN_AIRPLAY:
+	case QP_BTN_SONIXLINK:
+	case QP_BTN_DLNA:
+	case QP_BTN_SLEEP_PODCAST:
+	case QP_BTN_WIFI_TRANSFER:
+		return false;
+	default:
+		return true;
+	}
+#else
+	(void)button;
+	return true;
+#endif
+}
+
+// The page a network button opens on a long press. The slim build has none of
+// those pages (and never shows the buttons), so there it is NULL, which
+// open_page() takes as "nothing to open".
+#if SONIX_SLIM
+#define NET_PAGE(screen) NULL
+#else
+#define NET_PAGE(screen) (screen)
+#endif
+
+// Takes the buttons this build does not offer out of the grid and out of the
+// unused list, closing up the grid behind them. Only the copy in memory: a
+// full build reading the same settings file gets them back where they were.
+static void order_drop_unoffered(void) {
+	int at = 0;
+	for (int i = 0; i < QP_SLOT_COUNT; i++) {
+		if (slots[i] < QP_BTN_COUNT && !button_offered(slots[i])) {
+			continue;
+		}
+		slots[at++] = slots[i];
+	}
+	while (at < QP_SLOT_COUNT) {
+		slots[at++] = QP_BTN_NONE;
+	}
+	int kept = 0;
+	for (int i = 0; i < hidden_n; i++) {
+		if (button_offered(hidden[i])) {
+			hidden[kept++] = hidden[i];
+		}
+	}
+	hidden_n = kept;
+}
+
 static void order_load(void) {
 	if (order_loaded) {
 		return;
@@ -1102,6 +1157,8 @@ static void order_load(void) {
 			hidden[hidden_n++] = line[i];
 		}
 	}
+
+	order_drop_unoffered();
 }
 
 // Writes `count` names from `items` under `key`, "-" for an empty place.
@@ -1206,6 +1263,14 @@ static void order_apply(void) {
 	}
 	for (int i = 0; i < hidden_n; i++) {
 		lv_obj_t *btn = button_widget((quickpanel_button_t)hidden[i]);
+		if (btn) {
+			lv_obj_set_hidden(btn, true);
+		}
+	}
+	// The ones this build does not offer are in neither list, so nothing above
+	// hid them: they are still built, and must never be seen.
+	for (int i = 0; i < QP_BTN_COUNT; i++) {
+		lv_obj_t *btn = button_offered(i) ? NULL : button_widget((quickpanel_button_t)i);
 		if (btn) {
 			lv_obj_set_hidden(btn, true);
 		}
@@ -1822,6 +1887,11 @@ static void wifi_transfer_clicked_cb(lv_event_t *e) {
 		return;
 	}
 
+#if SONIX_SLIM
+	// Never shown in the slim build (button_offered()): there is no Wi-Fi
+	// transfer page to start.
+	return;
+#else
 	if (wifitransfer_get_enabled()) {
 		wifitransfer_page_stop();
 		toggled();
@@ -1844,6 +1914,7 @@ static void wifi_transfer_clicked_cb(lv_event_t *e) {
 	if (from_player) {
 		switcher_set_player_return(wifitransfer_screen);
 	}
+#endif // SONIX_SLIM
 }
 
 // The parametric equaliser, same contract as the graphic one beside it: a tap
@@ -2064,7 +2135,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	// MSEB and the equalizer use.
 	wifi_btn = make_circle_button(row, &icon_wifi);
 	lv_obj_add_event_cb(wifi_btn, wifi_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(wifi_btn, open_page_cb, LV_EVENT_LONG_PRESSED, wifisettings_screen);
+	lv_obj_add_event_cb(wifi_btn, open_page_cb, LV_EVENT_LONG_PRESSED, NET_PAGE(wifisettings_screen));
 
 	bt_btn = make_circle_button(row, &icon_bluetooth);
 	lv_obj_add_event_cb(bt_btn, bt_clicked_cb, LV_EVENT_CLICKED, NULL);
@@ -2076,7 +2147,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	// the incoming stream is shown.
 	airplay_btn = make_circle_button(row, &icon_airplay_quick);
 	lv_obj_add_event_cb(airplay_btn, airplay_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(airplay_btn, open_page_cb, LV_EVENT_LONG_PRESSED, airplay_screen);
+	lv_obj_add_event_cb(airplay_btn, open_page_cb, LV_EVENT_LONG_PRESSED, NET_PAGE(airplay_screen));
 
 	// MSEB and the equalizer: tap to switch on or off, hold to open the page.
 	mseb_btn = make_circle_button(row, &icon_mseb);
@@ -2109,7 +2180,7 @@ void quickpanel_init(gui_config_t *cfg) {
 
 	sonixlink_btn = make_circle_button(row, &icon_sonixlink_quick);
 	lv_obj_add_event_cb(sonixlink_btn, sonixlink_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(sonixlink_btn, open_page_cb, LV_EVENT_LONG_PRESSED, sonixlink_screen);
+	lv_obj_add_event_cb(sonixlink_btn, open_page_cb, LV_EVENT_LONG_PRESSED, NET_PAGE(sonixlink_screen));
 
 	peq_btn = make_circle_button(row, &icon_peq_quick);
 	lv_obj_add_event_cb(peq_btn, peq_clicked_cb, LV_EVENT_CLICKED, NULL);
@@ -2117,7 +2188,7 @@ void quickpanel_init(gui_config_t *cfg) {
 
 	dlna_btn = make_circle_button(row, &icon_dlna_quick);
 	lv_obj_add_event_cb(dlna_btn, dlna_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(dlna_btn, open_page_cb, LV_EVENT_LONG_PRESSED, dlna_screen);
+	lv_obj_add_event_cb(dlna_btn, open_page_cb, LV_EVENT_LONG_PRESSED, NET_PAGE(dlna_screen));
 
 	// Each of the three opens, on a long press, the page of its own kind of
 	// listening, where its length is chosen.
@@ -2138,7 +2209,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	// A tap opens the page with the server starting; a hold opens it as it is.
 	wifi_transfer_btn = make_circle_button(row, &icon_wifi_transfer_quick);
 	lv_obj_add_event_cb(wifi_transfer_btn, wifi_transfer_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(wifi_transfer_btn, open_page_cb, LV_EVENT_LONG_PRESSED, wifitransfer_screen);
+	lv_obj_add_event_cb(wifi_transfer_btn, open_page_cb, LV_EVENT_LONG_PRESSED, NET_PAGE(wifitransfer_screen));
 
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);

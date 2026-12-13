@@ -1082,6 +1082,11 @@ void timeset_init(gui_config_t *cfg) {
 	tabbar_create(&mode_tabs, content);
 	tabbar_add(&mode_tabs, "timeset_manual", mode_pick_cb, (void *)(intptr_t)MODE_MANUAL);
 	tabbar_add(&mode_tabs, "timeset_automatic", mode_pick_cb, (void *)(intptr_t)MODE_AUTOMATIC);
+#if SONIX_SLIM
+	// No network in the slim build, so no automatic mode: the clock is always
+	// manual (clock_init()), and the choice between the two is not shown.
+	lv_obj_set_hidden(mode_tabs.bar, true);
+#endif
 
 	auto_status = lv_label_create(content);
 	lv_label_set_long_mode(auto_status, LV_LABEL_LONG_WRAP);

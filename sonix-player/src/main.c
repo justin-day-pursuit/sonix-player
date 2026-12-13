@@ -2197,9 +2197,12 @@ int main(int argc, char **argv) {
 	// rather than to the local database.
 	library_forget_under(qobuzcache_dir());
 	library_forget_under(tidalcache_dir());
+#if !SONIX_SLIM
+	// The slim build has no TLS at all, and no radio for it to matter to.
 	if (!tls_available()) {
 		fprintf(stderr, "tls: unavailable; https radio stations cannot be opened\n");
 	}
+#endif
 
 	// The radios, before the interface: both read their switch out of the
 	// config here, and the Wireless pages are built from those switches, so a

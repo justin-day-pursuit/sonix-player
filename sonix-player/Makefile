@@ -63,6 +63,13 @@ endif
 #   scrobbling   system/lastfm, system/listenbrainz and their settings pages
 #   streaming    system/streaming, gui/streaming: Tidal, Qobuz, internet radio
 #                and podcasts (and the streaming-keys file they read)
+#   network      system/net (Wi-Fi, HTTP, TLS, mDNS, the transfer web server),
+#                system/remote (AirPlay, DLNA, SonixLink), gui/wireless (the
+#                Wireless page: Bluetooth moves onto the main menu),
+#                gui/shell/setupwifi.c (first-boot Wi-Fi step) and
+#                system/device/ota.c (update over the internet; the update from
+#                the card stays). AutoEq, the clock and the update card keep
+#                their offline halves, see `SONIX_SLIM` in those files.
 #
 # What the rest of the player still asks of them is answered by
 # src/system/core/slim_stubs.c ("is a game running?" -- no), and the few menu
@@ -81,7 +88,9 @@ SLIM_EXCLUDE = src/gb/% src/gui/gearboy/% src/system/gearboy/% src/gui/flappybir
 			   src/system/library/lrclib.c src/gui/nowplaying/lyricsearch.c \
 			   src/system/lastfm/% src/system/listenbrainz/% \
 			   src/gui/settings/lastfmsettings.c src/gui/settings/listenbrainzsettings.c \
-			   src/system/streaming/% src/gui/streaming/%
+			   src/system/streaming/% src/gui/streaming/% \
+			   src/system/net/% src/system/remote/% src/gui/wireless/% \
+			   src/gui/shell/setupwifi.c src/system/device/ota.c
 # The Game Boy core is left out with the games, so its menu entry goes too
 # (morepage.c tests GB_CORE).
 ifeq ($(SONIX_SLIM),1)

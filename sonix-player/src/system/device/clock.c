@@ -386,6 +386,13 @@ static void notify_change(void) {
 // key, and both name the zone the way the tz database does. Plain HTTP first,
 // which answers in a fraction of the time a TLS handshake takes on this CPU.
 static bool zone_locate(char *out, size_t size) {
+#if SONIX_SLIM
+	// No network in the slim build (SONIX_SLIM, see the Makefile): the zone is
+	// never located, and the clock is only ever set by hand (clock_init()).
+	(void)out;
+	(void)size;
+	return false;
+#else
 	static const char *const SOURCES[] = {
 		"http://ip-api.com/json/?fields=status,timezone",
 		"https://get.geojs.io/v1/ip/geo.json",
@@ -409,6 +416,7 @@ static bool zone_locate(char *out, size_t size) {
 		}
 	}
 	return false;
+#endif // SONIX_SLIM
 }
 
 // Where, as well as when: the zone, and with it daylight saving. Run beside
@@ -625,6 +633,16 @@ void clock_init(void) {
 	} else {
 		printf("clock: time zone not chosen yet (Settings > Date and time > Time zone)\n");
 	}
+
+#if SONIX_SLIM
+	// The slim build has no network to set the clock from, so it is always set
+	// by hand. A player that was on automatic keeps the zone the network last
+	// found: clock_set_auto(false) turns it into the hand-set offset and
+	// daylight saving, and saves that, so the time shown does not move.
+	if (auto_on) {
+		clock_set_auto(false);
+	}
+#endif
 
 	clock_set_flag = config_get_bool("clock", "configured", false);
 

@@ -329,6 +329,9 @@ static void parse_index(const char *text, const char *query, job_t *job) {
 	finish_result_names(job);
 }
 
+#if !SONIX_SLIM
+// The profile's address on GitHub. Full build only: the slim build has no
+// network and reads profiles from the card instead (local_profile_path()).
 static bool encode_path(const char *input, char *output, size_t capacity) {
 	static const char hex[] = "0123456789ABCDEF";
 	size_t used = 0;
@@ -376,6 +379,42 @@ static bool make_profile_url(const profile_t *item, char *url, size_t capacity) 
 	int n = snprintf(url, capacity, "%s%s/%s", RESULTS_URL, encoded_path, file);
 	return n > 0 && (size_t)n < capacity;
 }
+#else
+// Where a profile sits on the card in the slim build, which has no network.
+//
+// The same layout as AutoEq's own results folder, under .local/autoeq/results:
+// copy results/<source>/<type>/<headphone>/ from the AutoEq repository (or the
+// whole results folder) there, and the search finds the profile it lists in
+// INDEX.md. Example:
+//   <card>/.local/autoeq/results/oratory1990/over-ear/Sennheiser HD 650/
+//       Sennheiser HD 650 ParametricEQ.txt
+// The path in INDEX.md is a web address, so its %20-style escapes are turned
+// back into the characters they stand for.
+static bool local_profile_path(const profile_t *item, char *out, size_t capacity) {
+	const char *path = item->path;
+	if (!strncmp(path, "./", 2)) {
+		path += 2;
+	}
+	char decoded[512];
+	size_t used = 0;
+	for (const char *p = path; *p && used + 1 < sizeof(decoded); p++) {
+		if (p[0] == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2])) {
+			char hex[3] = {p[1], p[2], '\0'};
+			decoded[used++] = (char)strtol(hex, NULL, 16);
+			p += 2;
+		} else {
+			decoded[used++] = *p;
+		}
+	}
+	decoded[used] = '\0';
+	// Nothing that could step outside the folder.
+	if (strstr(decoded, "..")) {
+		return false;
+	}
+	int n = snprintf(out, capacity, "%s/results/%s/%s ParametricEQ.txt", autoeq_dir, decoded, item->name);
+	return n > 0 && (size_t)n < capacity;
+}
+#endif // !SONIX_SLIM
 
 static size_t copy_name_part(char *out, size_t capacity, const char *source, size_t limit) {
 	size_t used = 0;
@@ -429,6 +468,13 @@ static void cache_path(const profile_t *item, char *out, size_t size) {
 }
 
 static bool download_index(job_t *job) {
+#if SONIX_SLIM
+	// No network in the slim build (SONIX_SLIM, see the Makefile): the index is
+	// only ever the INDEX.md already on the card (load_search_results() reads it
+	// when it is there), so being asked for a new one means it is missing.
+	snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_offline_no_index"));
+	return false;
+#else
 	char temp[600];
 	if (!path_join(temp, sizeof(temp), autoeq_dir, "INDEX.md.tmp")) {
 		snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_error_database_save"));
@@ -500,6 +546,7 @@ static bool download_index(job_t *job) {
 		snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_error_database_save"));
 	}
 	return false;
+#endif // SONIX_SLIM
 }
 
 static bool load_search_results(job_t *job) {
@@ -552,6 +599,18 @@ static bool download_profile(job_t *job) {
 		return true;
 	}
 
+#if SONIX_SLIM
+	// No network: the profile is read from the card, in AutoEq's own folder
+	// layout (local_profile_path()), or not at all.
+	char local[1024];
+	if (local_profile_path(&job->selected, local, sizeof(local))) {
+		text = read_file(local, PROFILE_MAX, &size);
+	}
+	if (!text) {
+		snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_offline_no_profile"));
+		return false;
+	}
+#else
 	char url[3072];
 	if (!make_profile_url(&job->selected, url, sizeof(url))) {
 		snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_error_profile_url"));
@@ -563,6 +622,7 @@ static bool download_profile(job_t *job) {
 		free(text);
 		return false;
 	}
+#endif // SONIX_SLIM
 	write_file(job->cache, text, size);
 	job->profile_text = text;
 	job->profile_size = size;
@@ -725,7 +785,11 @@ static void result_clicked(lv_event_t *event) {
 	job->selected = result_items[index];
 	preset_name(&job->selected, job->preset, sizeof(job->preset));
 	cache_path(&job->selected, job->cache, sizeof(job->cache));
+#if SONIX_SLIM
+	start_job(job, tr("peq_autoeq_reading_card"));
+#else
 	start_job(job, tr("peq_autoeq_downloading_profile"));
+#endif
 }
 
 static void search_accept(lv_event_t *event) {
@@ -752,11 +816,20 @@ static void search_accept(lv_event_t *event) {
 	}
 	job->action = JOB_SEARCH;
 	snprintf(job->query, sizeof(job->query), "%s", start);
+#if SONIX_SLIM
+	start_job(job, tr("peq_autoeq_reading_card"));
+#else
 	start_job(job, tr("peq_autoeq_downloading_database"));
+#endif
 }
 
 bool peqautoeq_network_ready(void) {
-#ifdef HOST_BUILD
+#if SONIX_SLIM
+	// Offline: AutoEq can search once INDEX.md is on the card. Asked by the PEQ
+	// page to dim its AutoEq button, and before a search.
+	struct stat st;
+	return set_paths() && stat(index_file, &st) == 0 && st.st_size > 0;
+#elif defined(HOST_BUILD)
 	return true;
 #else
 	wifi_status_t status;
@@ -769,7 +842,11 @@ bool peqautoeq_network_needed(void) {
 	if (peqautoeq_network_ready()) {
 		return false;
 	}
+#if SONIX_SLIM
+	gui_notify_popup("peq_autoeq_offline_no_index");
+#else
 	gui_notify_popup("peq_autoeq_only_works_over_wi_fi");
+#endif
 	return true;
 }
 
@@ -814,6 +891,11 @@ static void build_pages(gui_config_t *config) {
 	lv_obj_set_style_pad_all(update_btn, 0, 0);
 	lv_obj_align(update_btn, LV_ALIGN_TOP_RIGHT, -config->padding, config->padding + config->top_bar_height);
 	lv_obj_add_event_cb(update_btn, update_database, LV_EVENT_CLICKED, NULL);
+#if SONIX_SLIM
+	// Nothing to download from in the slim build: a new INDEX.md is copied onto
+	// the card by hand, so the button that fetches one is not shown.
+	lv_obj_set_hidden(update_btn, true);
+#endif
 	lv_obj_t *update_icon = lv_image_create(update_btn);
 	lv_image_set_src(update_icon, &icon_autoeq_update);
 	lv_obj_add_style(update_icon, &theme_style_icon, 0);

@@ -616,7 +616,10 @@ void gui_init(gui_config_t *cfg) {
 #endif
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): the Wireless page.
 	wireless_screen = lv_obj_create(NULL);
+#endif
 #if !SONIX_SLIM
 	// Left out of the slim build (SONIX_SLIM, see the Makefile): streaming.
 	streaming_screen = lv_obj_create(NULL);
@@ -627,15 +630,20 @@ void gui_init(gui_config_t *cfg) {
 	radiolist_screen = lv_obj_create(NULL);
 	radiosearch_screen = lv_obj_create(NULL);
 #endif
-	wifisettings_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
+	wifisettings_screen = lv_obj_create(NULL); // left out of the slim build: Wi-Fi
+#endif
 	btsettings_screen = lv_obj_create(NULL);
 	btaudio_screen = lv_obj_create(NULL);
 	btreceiverpage_screen = lv_obj_create(NULL);
 	airpodspage_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
+	// Left out of the slim build: the services that run over Wi-Fi.
 	wifitransfer_screen = lv_obj_create(NULL);
 	airplay_screen = lv_obj_create(NULL);
 	dlna_screen = lv_obj_create(NULL);
 	sonixlink_screen = lv_obj_create(NULL);
+#endif
 	morepage_screen = lv_obj_create(NULL);
 	filespage_screen = lv_obj_create(NULL);
 	textview_screen = lv_obj_create(NULL);
@@ -672,16 +680,21 @@ void gui_init(gui_config_t *cfg) {
 	// wireless section: the two radio pages first, so the section's tiles
 	// have somewhere to point and the control centre's round buttons have a
 	// page to open on a long press.
+#if !SONIX_SLIM
+	// Left out of the slim build (no network): Wi-Fi and the services on it.
 	wifisettings_init(cfg);
 	wifitransfer_page_init(cfg); // after wifisettings: its "no Wi-Fi" row points there
 	airplay_page_init(cfg);		 // likewise
 	dlna_page_init(cfg);		 // likewise: its "no Wi-Fi" row points there too
 	sonixlink_page_init(cfg);	 // likewise
+#endif
 	airpodspage_init(cfg);		 // before btaudio: its AirPods row points at this page
 	btaudio_init(cfg);			 // before btsettings: its gear points at this page
 	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
 	btsettings_init(cfg);
-	wireless_init(cfg);
+#if !SONIX_SLIM
+	wireless_init(cfg); // the slim build has no Wireless page: Bluetooth is on the main menu
+#endif
 
 	// streaming section: three services that are not implemented yet, so the
 	// page exists and is walkable but its tiles say so when tapped.
@@ -762,8 +775,9 @@ void gui_init(gui_config_t *cfg) {
 		// player, so dragging it sideways to go back into the player would be
 		// one gesture doing two contradictory things. The back swipe is the
 		// only way out of it.
-		medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, wireless_screen,
+		medialist_tracks_screen, medialist_albums_screen, audiobooks_screen,
 #if !SONIX_SLIM
+		wireless_screen, // left out of the slim build
 		streaming_screen,		 radiopage_screen,	radiolist_screen,	radiosearch_screen, // streaming
 #endif
 		morepage_screen,
@@ -785,13 +799,17 @@ void gui_init(gui_config_t *cfg) {
 #if !SONIX_SLIM
 		lyricsearch_screen, // left out of the slim build
 #endif
-		wireless_screen,
-		wifisettings_screen,
-		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,
+#if !SONIX_SLIM
+		wireless_screen, wifisettings_screen, airplay_screen, // left out of the slim build
+#endif
+		btsettings_screen, btaudio_screen,	 airpodspage_screen,
 #if !SONIX_SLIM
 		streaming_screen, radiopage_screen,  radiolist_screen, radiosearch_screen, // streaming
 #endif
-		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  metronomepage_screen,
+#if !SONIX_SLIM
+		dlna_screen,	   sonixlink_screen, // left out of the slim build
+#endif
+		morepage_screen,	  metronomepage_screen,
 #if !SONIX_SLIM
 		gearboypage_screen, // left out of the slim build
 #endif
@@ -889,7 +907,9 @@ void gui_init(gui_config_t *cfg) {
 	// language brings the clock up itself, so the two only chain here on the
 	// path where the language has already been answered before.
 	welcome_init(cfg);
+#if !SONIX_SLIM
 	setupwifi_init(cfg); // the step between the language and the clock
+#endif
 
 	// Ahead of everything else, and only on a device that has never been booted:
 	// the greeting. Its button opens the language picker itself, which in turn

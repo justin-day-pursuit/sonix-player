@@ -254,6 +254,20 @@ This fork builds a smaller, offline player by default (`SONIX_SLIM=1` in
 | Lyrics download | the LRCLIB search; lyrics in an `.lrc` beside the file still show |
 | Scrobbling | Last.fm and ListenBrainz, and their rows in Settings > Music; play counts are still kept |
 | Streaming | Tidal, Qobuz, internet radio and podcasts: the Streaming tile on the main menu, and their entries in the track menu and playlists |
+| Network | Wi-Fi, AirPlay, DLNA, SonixLink, Wi-Fi transfer, HTTPS and the update over the internet; the Wireless page and its quick-panel buttons. **Bluetooth** (headphones and receiving from a phone) stays, with its own tile on the main menu |
+
+Without a network, three features keep their offline half:
+
+- **Date and time** is always set by hand (Settings > Date and time). A player
+  that was on automatic keeps the time zone it had found.
+- **Update firmware** offers only *From SD card*.
+- **AutoEq** searches an `INDEX.md` on the card and reads profiles from it.
+  Copy AutoEq's `results/INDEX.md` to `.local/autoeq/INDEX.md` on the card,
+  and the headphones you want from AutoEq's `results/` folder into
+  `.local/autoeq/results/`, keeping the folders (for example
+  `.local/autoeq/results/oratory1990/over-ear/Sennheiser HD 650/Sennheiser HD 650 ParametricEQ.txt`).
+  A `... ParametricEQ.txt` copied straight into the card's `PEQ` folder also
+  works, from the PEQ page.
 
 Their source stays in the tree unchanged, so upstream changes still merge
 cleanly. The Makefile leaves the files out (`SLIM_EXCLUDE`),

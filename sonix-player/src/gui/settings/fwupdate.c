@@ -655,9 +655,18 @@ static void sd_clicked(void) {
 
 static void show_choice(void) {
 	layout(tr("system_update_firmware"), NULL, false, false);
+#if SONIX_SLIM
+	// No network in the slim build (SONIX_SLIM, see the Makefile): the update
+	// comes from the card only, so that is the one choice, and the main one.
+	set_button(0, "system_update_from_sd", true, sd_clicked);
+	set_button(1, "cancel", false, close_card);
+	hide_buttons(2);
+	(void)online_clicked; // kept for the full build; unused here
+#else
 	set_button(0, "system_update_online", true, online_clicked);
 	set_button(1, "system_update_from_sd", false, sd_clicked);
 	set_button(2, "cancel", false, close_card);
+#endif
 }
 
 void fwupdate_show(void) {
