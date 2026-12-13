@@ -3,6 +3,8 @@
 #include "btreceiver.h"
 
 #include "src/system/audio/audio.h"
+#include "src/system/audio/eq.h"
+#include "src/system/audio/harmonic.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -66,6 +68,43 @@ static int capture_ms(void) {
 static int output_ms(void) {
 	int ms = (int)config_get_int("bluetooth", "receiver_output_ms", OUTPUT_MS_DEFAULT);
 	return ms < BUFFER_MS_MIN ? BUFFER_MS_MIN : (ms > BUFFER_MS_MAX ? BUFFER_MS_MAX : ms);
+}
+
+// ---------------------------------------------------------------------------
+// The player's own sound on what the phone sends
+//
+// What arrives from the phone goes through the same effects as a file on the
+// card, in the same order as the playback chain in audio.c: equaliser (with
+// PEQ and MSEB), soundfield, crossfeed, mono, balance and the Harmonic
+// Controller. ReplayGain is not here: a stream carries no tags to read it from.
+//
+// Every stage is a no-op while it is switched off, so with nothing on this
+// costs a handful of checks per block. Bit-perfect mode skips the lot, as it
+// does for playback. Runs on this thread, block by block, in place.
+// ---------------------------------------------------------------------------
+
+static void receiver_effects_s32(int32_t *frames, int count, int channels, int rate) {
+	if (audio_get_bit_perfect()) {
+		return;
+	}
+	eq_process_s32(frames, count, channels, rate);
+	soundfield_process_s32(frames, count, channels);
+	crossfeed_process_s32(frames, count, channels, rate);
+	mono_process_s32(frames, count, channels);
+	balance_process_s32(frames, count, channels);
+	harmonic_process_s32(frames, count, channels, rate);
+}
+
+static void receiver_effects_s16(short *frames, int count, int channels, int rate) {
+	if (audio_get_bit_perfect()) {
+		return;
+	}
+	eq_process(frames, count, channels, rate);
+	soundfield_process(frames, count, channels);
+	crossfeed_process(frames, count, channels, rate);
+	mono_process(frames, count, channels);
+	balance_process(frames, count, channels);
+	harmonic_process(frames, count, channels, rate);
 }
 
 // How long after the last frame the stream still counts as live. A sender that
@@ -314,6 +353,11 @@ static session_t capture_session(const char *mac, const char *name, bool may_gue
 	// The PCM is open: whatever the last attempt complained about is over.
 	set_error(NULL);
 
+	// A new stream: nothing of the last one (a song, or the phone's previous
+	// stream) may linger in the crossfeed's delay line or the DC blocker.
+	crossfeed_reset();
+	harmonic_reset();
+
 	bool again = false;
 	bool heard = false;
 	int empty = 0;
@@ -402,8 +446,19 @@ static session_t capture_session(const char *mac, const char *name, bool may_gue
 			for (snd_pcm_sframes_t i = 0; i < got * (snd_pcm_sframes_t)channels; i++) {
 				wide[i] = (int32_t)((uint32_t)(uint16_t)src[i] << 16);
 			}
+			// The effects after widening, so they work in 32 bits and their
+			// rounding lands below anything the 16-bit source carried.
+			receiver_effects_s32(wide, (int)got, (int)channels, (int)rate);
 			audio_external_write(wide, (int)got);
 		} else {
+			// As it came. 16- and 32-bit frames go through the effects; packed
+			// 24-bit (3-byte) frames, which no common codec delivers here, go
+			// straight to the DAC untouched.
+			if (in_bits == 32) {
+				receiver_effects_s32(chunk, (int)got, (int)channels, (int)rate);
+			} else if (in_bits == 16) {
+				receiver_effects_s16(chunk, (int)got, (int)channels, (int)rate);
+			}
 			audio_external_write(chunk, (int)got);
 		}
 	}

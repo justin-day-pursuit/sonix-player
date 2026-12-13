@@ -8,6 +8,7 @@
 #include "src/system/audio/speed.h"
 #include "src/system/audio/swvolume.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/harmonic.h"
 #include "src/system/audio/decimate.h"
 #include "src/system/core/config.h"
 #include "src/system/device/power.h"
@@ -2988,6 +2989,9 @@ static void play_wav_file(const char *filepath) {
 				crossfeed_process((short *)buffer, frames_read, info.channels, info.sample_rate);
 				mono_process((short *)buffer, frames_read, info.channels);
 				balance_process((short *)buffer, frames_read, info.channels);
+				// The Harmonic Controller last, where HiBy has it: on the finished
+				// signal, just before the DAC (harmonic.h).
+				harmonic_process((short *)buffer, frames_read, info.channels, info.sample_rate);
 			} else {
 				replaygain_process_s32((int32_t *)buffer, frames_read, info.channels);
 				eq_process_s32((int32_t *)buffer, frames_read, info.channels, info.sample_rate);
@@ -2995,6 +2999,7 @@ static void play_wav_file(const char *filepath) {
 				crossfeed_process_s32((int32_t *)buffer, frames_read, info.channels, info.sample_rate);
 				mono_process_s32((int32_t *)buffer, frames_read, info.channels);
 				balance_process_s32((int32_t *)buffer, frames_read, info.channels);
+				harmonic_process_s32((int32_t *)buffer, frames_read, info.channels, info.sample_rate);
 			}
 		}
 		if (frames_read <= 0) {
@@ -3223,6 +3228,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// millisecond of the previous one, which would be audible over a quiet
 	// opening.
 	crossfeed_reset();
+	harmonic_reset(); // and the DC blocker's memory, for the same reason
 
 	// DoP: the frames are DSD bits with a marker byte the DAC watches for, not
 	// audio. Nothing in the chain may touch them -- see decoder_passthrough().
@@ -3461,6 +3467,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			// the point just left, which without this is heard crossing from
 			// one ear to the other.
 			crossfeed_reset();
+			harmonic_reset(); // and the DC blocker's memory, for the same reason
 			if (decim_factor > 1) {
 				decimate_reset(&decim);
 			}
@@ -3679,6 +3686,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				crossfeed_process_s32((int32_t *)buffer, (int)frames_read, channels, out_rate);
 				mono_process_s32((int32_t *)buffer, (int)frames_read, channels);
 				balance_process_s32((int32_t *)buffer, (int)frames_read, channels);
+				// The Harmonic Controller last, on the finished signal (harmonic.h).
+				harmonic_process_s32((int32_t *)buffer, (int)frames_read, channels, out_rate);
 			}
 		} else {
 			pthread_mutex_lock(&audio_mutex);
@@ -3707,6 +3716,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				// the level: the balance is about what reaches each ear.
 				mono_process((short *)buffer, (int)frames_read, channels);
 				balance_process((short *)buffer, (int)frames_read, channels);
+				// The Harmonic Controller last, on the finished signal (harmonic.h).
+				harmonic_process((short *)buffer, (int)frames_read, channels, sample_rate);
 			}
 		}
 

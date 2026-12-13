@@ -272,6 +272,33 @@ cleanly. The Makefile leaves the files out (`SLIM_EXCLUDE`),
 still asks them, and the menu entries are wrapped in `#if !SONIX_SLIM`.
 `make target SONIX_SLIM=0` builds the full upstream player.
 
+### Added in this fork
+
+**Harmonic Controller** (Settings > Music > Effects > Harmonic). HiBy's own
+even-harmonic effect, which the stock R1 firmware carries but never shows,
+rewritten in C (`src/system/audio/harmonic.c`) at the strength the
+[Hiby-R1-Mod](https://github.com/justin-day-pursuit/Hiby-R1-Mod) settled on:
+the negative half of the waveform is scaled by `(1024 - level) / 1024`, level
+0 to 255, which adds mostly 2nd harmonic -- about 1.4 % at 64, 2.8 % at 128,
+6 % at 255 (the page shows the figure). A ~3 Hz DC blocker follows it, because
+turning one half down shifts the waveform's average with the music's loudness,
+and the R1 drives headphones directly. It runs last in the chain, never in
+bit-perfect mode or on DSD, and is saved as `[harmonic] enabled` and `level`.
+
+**Effects on Bluetooth receiver audio.** Music sent from a phone to the R1
+(Bluetooth receiver) now goes through the same effects as a file on the card,
+in the same order: equaliser with PEQ and MSEB, soundfield, crossfeed, mono,
+balance, Harmonic. Bit-perfect mode skips them. The receiver's two buffers --
+bluealsa's side and the DAC's side, in milliseconds -- are still settings in
+the player's config file, for when the audio breaks up (raise them) or lags
+behind a video on the phone (lower them):
+
+```ini
+[bluetooth]
+receiver_capture_ms = 80
+receiver_output_ms = 120
+```
+
 ### The ABI check
 
 The link is followed by a `readelf` pass that fails the build if the binary

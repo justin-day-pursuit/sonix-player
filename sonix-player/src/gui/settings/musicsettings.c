@@ -30,6 +30,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/harmonic.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/decode/decode.h"
 #include "src/system/audio/replaygain.h"
@@ -585,6 +586,74 @@ static void build_balance_page(gui_config_t *cfg) {
 }
 
 // ---------------------------------------------------------------------------
+// Harmonic Controller
+//
+// One switch and one slider, like the soundfield: the level, 0..255, of HiBy's
+// even-harmonic effect (system/audio/harmonic.h). The value beside the name is
+// the level and the 2nd harmonic it adds to a full-scale tone, so the number
+// means something without a manual.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *harmonic_screen;
+static lv_obj_t *harmonic_switch;
+static lv_obj_t *harmonic_card, *harmonic_value, *harmonic_slider;
+
+#define HARMONIC_STEPS ((HARMONIC_LEVEL_MAX - HARMONIC_LEVEL_MIN) / HARMONIC_LEVEL_STEP + 1)
+
+// "64 · 1.4 %": the level, then the 2nd harmonic in tenths of a percent,
+// printed by hand like the other values on these pages.
+static void harmonic_set_value_label(int level) {
+	int tenths = (harmonic_level_h2_hundredths(level) + 5) / 10;
+	lv_label_set_text_fmt(harmonic_value, "%d \xC2\xB7 %d.%d %%", level, tenths / 10, tenths % 10);
+}
+
+static void harmonic_refresh(void) {
+	bool on = harmonic_get_enabled();
+	harmonic_set_value_label(harmonic_get_level());
+	if (on) {
+		lv_obj_add_state(harmonic_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(harmonic_switch, LV_STATE_CHECKED);
+	}
+	settingsrow_toggle_slider_expanded(harmonic_card, on);
+}
+
+static void harmonic_toggle_cb(lv_event_t *e) {
+	(void)e;
+	harmonic_set_enabled(lv_obj_has_state(harmonic_switch, LV_STATE_CHECKED));
+	harmonic_refresh();
+}
+
+static void harmonic_slider_cb(lv_event_t *e) {
+	(void)e;
+	int level = HARMONIC_LEVEL_MIN + (int)lv_slider_get_value(harmonic_slider) * HARMONIC_LEVEL_STEP;
+	harmonic_set_level(level);
+	harmonic_set_value_label(harmonic_get_level());
+}
+
+static void build_harmonic_page(gui_config_t *cfg) {
+	harmonic_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(harmonic_screen, cfg, "musicsettings_harmonic");
+	settingsrow_title_corner_slots(settingsrow_page_title(harmonic_screen), cfg, 0);
+
+	harmonic_card = settingsrow_toggle_slider(container, "musicsettings_harmonic", HARMONIC_STEPS, &harmonic_switch,
+											  &harmonic_value, &harmonic_slider, harmonic_toggle_cb,
+											  harmonic_slider_cb);
+	lv_slider_set_value(harmonic_slider, (harmonic_get_level() - HARMONIC_LEVEL_MIN) / HARMONIC_LEVEL_STEP,
+						LV_ANIM_OFF);
+
+	lv_obj_t *note = lv_label_create(container);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_label_set_text(note, tr("musicsettings_harmonic_note"));
+
+	harmonic_refresh();
+	switcher_attach_back_gesture(harmonic_screen);
+}
+
+// ---------------------------------------------------------------------------
 // Volume limit
 //
 // A switch, and while it is on one ceiling per output: the level cannot be
@@ -1047,6 +1116,7 @@ void musicsettings_set_mseb_enabled(bool enabled) {
 // that can be switched off, not a selection of them: a green chevron on MSEB
 // and a grey one on an enabled fade is not a nuance, it is a lie.
 static lv_obj_t *eq_row, *peq_row, *mseb_row, *soundfield_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
+static lv_obj_t *harmonic_row;
 
 static void refresh_active_chevrons(void) {
 	settingsrow_chevron_active(eq_row, eq_get_enabled());
@@ -1056,6 +1126,7 @@ static void refresh_active_chevrons(void) {
 	settingsrow_chevron_active(crossfeed_row, crossfeed_get_enabled());
 	settingsrow_chevron_active(fade_row, musicsettings_fade_enabled());
 	settingsrow_chevron_active(balance_row, balance_get_enabled());
+	settingsrow_chevron_active(harmonic_row, harmonic_get_enabled());
 	settingsrow_chevron_active(vlimit_row, volume_limit_enabled());
 }
 
@@ -1807,6 +1878,7 @@ static void bit_perfect_paint(void) {
 	bp_dim(soundfield_row, on);
 	bp_dim(crossfeed_row, on);
 	bp_dim(balance_row, on);
+	bp_dim(harmonic_row, on); // off in bit-perfect, like every effect above it
 	bp_dim(fade_card, on);
 	bp_disable(fade_switch, on);
 	bp_disable(fade_slider, on);
@@ -1955,6 +2027,10 @@ void musicsettings_init(gui_config_t *cfg) {
 
 	build_balance_page(cfg);
 	balance_row = settingsrow_add(container, "musicsettings_balance_mono", NULL, switch_screen_cb, balance_screen);
+
+	// Last, as it is last in the chain: on the finished signal.
+	build_harmonic_page(cfg);
+	harmonic_row = settingsrow_add(container, "musicsettings_harmonic", NULL, switch_screen_cb, harmonic_screen);
 
 	settingsrow_heading(container, "musicsettings_section_volume");
 	build_volume_limit_page(cfg);
