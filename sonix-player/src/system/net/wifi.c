@@ -125,6 +125,14 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static pthread_t worker;
 static bool worker_running;
+// The slim build (SONIX_SLIM, see the Makefile) runs the worker only while it
+// has something to do: Wi-Fi on, or a job queued. worker_running then means
+// "wifi_init() has run", and this says whether the thread exists right now.
+// Read and written under `lock`.
+#if SONIX_SLIM
+static bool worker_alive;
+static void *wifi_worker(void *arg);
+#endif
 
 static job_t queue[JOB_QUEUE_LEN];
 static int queue_head, queue_count;
@@ -1273,6 +1281,25 @@ static void post_job(const job_t *job) {
 		queue_count++;
 		pthread_cond_signal(&wake);
 	}
+#if SONIX_SLIM
+	// Slim build: the worker is started by the first job it is given --
+	// switching Wi-Fi on, a scan, a connect -- and ends by itself once Wi-Fi
+	// is off and nothing is queued (wifi_worker()). Started under the lock, so
+	// it cannot miss this job: it takes the lock before looking at the queue.
+	if (!worker_alive) {
+		if (pthread_create(&worker, NULL, wifi_worker, NULL) == 0) {
+			pthread_detach(worker);
+			worker_alive = true;
+		} else {
+			// No thread, so nothing will run the queue: empty it, and leave
+			// nothing claiming to be busy, or standby would wait for it forever.
+			fprintf(stderr, "wifi: could not start the worker thread\n");
+			queue_count = 0;
+			g_power_busy = false;
+			g_enabled = false;
+		}
+	}
+#endif
 	pthread_mutex_unlock(&lock);
 }
 
@@ -1288,6 +1315,18 @@ static void *wifi_worker(void *arg) {
 
 		pthread_mutex_lock(&lock);
 		have_job = take_job(&job);
+#if SONIX_SLIM
+		// Slim build: with Wi-Fi off and the queue empty there is nothing to
+		// watch, so the thread ends instead of waiting. The next job starts a
+		// new one (post_job()). This is reached right after the job that
+		// switched the radio off, so the status is already the "off" one.
+		if (!have_job && !g_enabled) {
+			worker_alive = false;
+			pthread_mutex_unlock(&lock);
+			printf("wifi: off, worker stopped\n");
+			return NULL;
+		}
+#endif
 		if (!have_job) {
 			// Wait for work, but wake often enough to keep the status fresh while
 			// the radio is on. deadline_in_ms() carries the millisecond into
@@ -1372,6 +1411,23 @@ void wifi_init(void) {
 
 	g_enabled = config_get_int("wireless", "wifi", 0) != 0;
 	g_status.state = WIFI_STATE_OFF;
+
+#if SONIX_SLIM
+	// Slim build: no thread at boot. If Wi-Fi was left on, the "power on" job
+	// below starts the worker (post_job()); if it was off, nothing runs until
+	// it is switched on.
+	worker_running = true;
+	if (g_enabled && wifi_available()) {
+		job_t job = {.type = JOB_POWER, .arg_int = 1};
+		pthread_mutex_lock(&lock);
+		g_power_busy = true;
+		pthread_mutex_unlock(&lock);
+		post_job(&job);
+	} else if (g_enabled) {
+		g_enabled = false; // no interface, so the switch must not read as on
+	}
+	return;
+#endif
 
 	if (pthread_create(&worker, NULL, wifi_worker, NULL) != 0) {
 		fprintf(stderr, "wifi: could not start the worker thread\n");

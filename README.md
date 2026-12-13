@@ -254,20 +254,17 @@ This fork builds a smaller, offline player by default (`SONIX_SLIM=1` in
 | Lyrics download | the LRCLIB search; lyrics in an `.lrc` beside the file still show |
 | Scrobbling | Last.fm and ListenBrainz, and their rows in Settings > Music; play counts are still kept |
 | Streaming | Tidal, Qobuz, internet radio and podcasts: the Streaming tile on the main menu, and their entries in the track menu and playlists |
-| Network | Wi-Fi, AirPlay, DLNA, SonixLink, Wi-Fi transfer, HTTPS and the update over the internet; the Wireless page and its quick-panel buttons. **Bluetooth** (headphones and receiving from a phone) stays, with its own tile on the main menu |
+| AirPlay, SonixLink | both services, their tiles on the Wireless page and their quick-panel buttons |
 
-Without a network, three features keep their offline half:
+Wi-Fi stays, with DLNA, Wi-Fi transfer, the update over the internet, AutoEq
+downloads and the automatic clock. Two things are lighter than upstream:
 
-- **Date and time** is always set by hand (Settings > Date and time). A player
-  that was on automatic keeps the time zone it had found.
-- **Update firmware** offers only *From SD card*.
-- **AutoEq** searches an `INDEX.md` on the card and reads profiles from it.
-  Copy AutoEq's `results/INDEX.md` to `.local/autoeq/INDEX.md` on the card,
-  and the headphones you want from AutoEq's `results/` folder into
-  `.local/autoeq/results/`, keeping the folders (for example
-  `.local/autoeq/results/oratory1990/over-ear/Sennheiser HD 650/Sennheiser HD 650 ParametricEQ.txt`).
-  A `... ParametricEQ.txt` copied straight into the card's `PEQ` folder also
-  works, from the PEQ page.
+- **The Wi-Fi worker runs only while Wi-Fi is on.** It starts when Wi-Fi is
+  switched on (or a scan or connect is asked for) and ends once Wi-Fi is off
+  and nothing is queued, so with Wi-Fi off there is no Wi-Fi thread at all.
+  Upstream starts it at boot and keeps it, asleep, for good.
+- **OpenSSL is loaded on the first https request** (an update check, an AutoEq
+  download) instead of at boot, where upstream warmed it up for the radio.
 
 Their source stays in the tree unchanged, so upstream changes still merge
 cleanly. The Makefile leaves the files out (`SLIM_EXCLUDE`),

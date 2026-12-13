@@ -2198,10 +2198,15 @@ int main(int argc, char **argv) {
 	library_forget_under(qobuzcache_dir());
 	library_forget_under(tidalcache_dir());
 #if !SONIX_SLIM
-	// The slim build has no TLS at all, and no radio for it to matter to.
+	// The warm-up itself: loads OpenSSL and reads the certificate bundle now.
 	if (!tls_available()) {
 		fprintf(stderr, "tls: unavailable; https radio stations cannot be opened\n");
 	}
+#else
+	// The slim build has no radio, the only thing that needed TLS ready at
+	// boot. OpenSSL is loaded on the first https request instead (tls_client()
+	// does it) -- an update check or an AutoEq download -- and stays out of
+	// memory on a player that never makes one.
 #endif
 
 	// The radios, before the interface: both read their switch out of the

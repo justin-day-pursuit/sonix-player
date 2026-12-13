@@ -63,13 +63,11 @@ endif
 #   scrobbling   system/lastfm, system/listenbrainz and their settings pages
 #   streaming    system/streaming, gui/streaming: Tidal, Qobuz, internet radio
 #                and podcasts (and the streaming-keys file they read)
-#   network      system/net (Wi-Fi, HTTP, TLS, mDNS, the transfer web server),
-#                system/remote (AirPlay, DLNA, SonixLink), gui/wireless (the
-#                Wireless page: Bluetooth moves onto the main menu),
-#                gui/shell/setupwifi.c (first-boot Wi-Fi step) and
-#                system/device/ota.c (update over the internet; the update from
-#                the card stays). AutoEq, the clock and the update card keep
-#                their offline halves, see `SONIX_SLIM` in those files.
+#   AirPlay and  system/remote/airplay.c, system/remote/sonixlink*.c and their
+#   SonixLink    pages in gui/wireless. Wi-Fi itself stays, with DLNA, Wi-Fi
+#                transfer and the update over the internet; its worker thread
+#                runs only while Wi-Fi is on (see SONIX_SLIM in
+#                system/net/wifi.c).
 #
 # What the rest of the player still asks of them is answered by
 # src/system/core/slim_stubs.c ("is a game running?" -- no), and the few menu
@@ -89,8 +87,8 @@ SLIM_EXCLUDE = src/gb/% src/gui/gearboy/% src/system/gearboy/% src/gui/flappybir
 			   src/system/lastfm/% src/system/listenbrainz/% \
 			   src/gui/settings/lastfmsettings.c src/gui/settings/listenbrainzsettings.c \
 			   src/system/streaming/% src/gui/streaming/% \
-			   src/system/net/% src/system/remote/% src/gui/wireless/% \
-			   src/gui/shell/setupwifi.c src/system/device/ota.c
+			   src/system/remote/airplay.c src/system/remote/sonixlink.c src/system/remote/sonixlink_bt.c \
+			   src/gui/wireless/airplay.c src/gui/wireless/sonixlink.c
 # The Game Boy core is left out with the games, so its menu entry goes too
 # (morepage.c tests GB_CORE).
 ifeq ($(SONIX_SLIM),1)

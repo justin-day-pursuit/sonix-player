@@ -161,13 +161,7 @@ static void confirm_cb(lv_event_t *e) {
 	// run cannot work out for itself: by way of the Wi-Fi, so that the
 	// network can tell it.
 	if (timeset_needed()) {
-#if SONIX_SLIM
-		// No Wi-Fi step in the slim build: straight to setting the clock by hand,
-		// which is where setupwifi_show() itself goes when there is no Wi-Fi.
-		timeset_show_first_boot();
-#else
 		setupwifi_show();
-#endif
 	}
 }
 

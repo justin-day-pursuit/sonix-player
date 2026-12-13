@@ -2,7 +2,6 @@
 
 #include <stdint.h>
 
-#include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
@@ -27,13 +26,7 @@ void main_menu_init(gui_config_t *cfg) {
 		// Left out of the slim build (SONIX_SLIM, see the Makefile): no streaming, so no tile.
 		{"streaming", &icon_menu_streaming, &streaming_screen},
 #endif
-#if SONIX_SLIM
-		// The slim build has no Wi-Fi, so no Wireless page to hold Bluetooth: its
-		// tile opens the Bluetooth page itself, in the place Wireless had.
-		{"bluetooth", &icon_menu_bluetooth, &btsettings_screen},
-#else
 		{"wireless", &icon_menu_wireless, &wireless_screen},
-#endif
 		{"audiobooks", &icon_menu_audiobooks, &audiobooks_screen},
 		// The door to the More page, which holds the DAC and anything else
 		// that does not fit. The main menu has exactly six tiles, and one of

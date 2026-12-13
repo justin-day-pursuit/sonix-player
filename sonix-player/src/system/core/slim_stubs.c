@@ -2,9 +2,8 @@
 //
 // The slim build (SONIX_SLIM=1, see the top of the Makefile) does not compile
 // the games, the ebook reader, LRCLIB lyrics search, the Last.fm and
-// ListenBrainz scrobblers, streaming (Tidal, Qobuz, radio, podcasts), or the
-// network: Wi-Fi, AirPlay, DLNA, SonixLink, Wi-Fi transfer, HTTP, TLS and the
-// update over the internet. A few
+// ListenBrainz scrobblers, streaming (Tidal, Qobuz, radio, podcasts), AirPlay
+// or SonixLink. A few
 // parts of the player that stay still ask those features a question -- "is a
 // game running?", "is the radio playing?", "does a scrobbler want the
 // network?" -- or tell them something at startup. Rather than editing each of
@@ -43,13 +42,7 @@
 #include "src/system/streaming/tidal.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/tidalsync.h"
-#include "src/system/device/ota.h"
-#include "src/system/net/tls.h"
-#include "src/system/net/webcgi.h"
-#include "src/system/net/wifi.h"
-#include "src/system/net/wifitransfer.h"
 #include "src/system/remote/airplay.h"
-#include "src/system/remote/dlna.h"
 #include "src/system/remote/sonixlink.h"
 #include "src/system/remote/sonixlink_bt.h"
 
@@ -234,31 +227,12 @@ void tidalsync_playlist_create_with(const char *name, long track_id, tidalsync_d
 	(void)name; (void)track_id; (void)done; (void)user;
 }
 
-// --- Network: Wi-Fi --------------------------------------------------------
+// --- AirPlay and SonixLink ---------------------------------------------------
 //
-// No radio to bring up. "Not available" is the answer the player already gives
-// on a unit whose Wi-Fi chip is missing, so every page and button that depends
-// on Wi-Fi takes that path: hidden, or dimmed with nothing to switch.
-
-void wifi_init(void) {}
-bool wifi_available(void) { return false; }
-bool wifi_get_enabled(void) { return false; }
-bool wifi_busy(void) { return false; }
-bool wifi_scan_running(void) { return false; }
-void wifi_set_enabled(bool on) { (void)on; }
-void wifi_set_enabled_transient(bool on) { (void)on; }
-// All zero: WIFI_STATE_OFF, no network name, no address.
-void wifi_get_status(wifi_status_t *out) {
-	if (out) {
-		*out = (wifi_status_t){0};
-	}
-}
-
-// --- Network: services that ride on Wi-Fi -----------------------------------
-//
-// AirPlay, DLNA, SonixLink and the Wi-Fi transfer page: never available, never
-// on, never running, so the top bar shows none of them, the power code never
-// waits for them and the player never hands its transport to them.
+// Both run over Wi-Fi, which the slim build keeps; these two services are what
+// it leaves out. Never available, on, running or connected, so the top bar
+// shows neither, the power code never waits for them and the player never
+// hands its transport to AirPlay.
 
 bool airplay_available(void) { return false; }
 bool airplay_get_enabled(void) { return false; }
@@ -271,20 +245,6 @@ void airplay_get_state(airplay_state_t *out) {
 	}
 }
 
-bool dlna_available(void) { return false; }
-bool dlna_get_enabled(void) { return false; }
-bool dlna_running(void) { return false; }
-void dlna_set_enabled(bool on) { (void)on; }
-void dlna_set_root(const char *sd_root) { (void)sd_root; }
-void dlna_clear_on_exit(void) {}
-// Whether a file, or the transport, belongs to a DLNA controller: never.
-bool dlna_owns_path(const char *path) { (void)path; return false; }
-bool dlna_owns_playback(void) { return false; }
-// Only called while dlna_owns_playback() says yes, which it never does.
-void dlna_notify_finished(void) {}
-void dlna_request_next(void) {}
-void dlna_request_prev(void) {}
-
 void sonixlink_init(void) {}
 bool sonixlink_get_enabled(void) { return false; }
 bool sonixlink_is_connected(void) { return false; }
@@ -295,49 +255,5 @@ void sonixlink_set_thumbs_path(const char *path) { (void)path; }
 // whose link is data and not audio? Never: every paired device is treated as
 // audio, which is what it is without SonixLink.
 bool sonixlink_bt_is_peer(const char *mac) { (void)mac; return false; }
-
-bool wifitransfer_available(void) { return false; }
-bool wifitransfer_get_enabled(void) { return false; }
-bool wifitransfer_running(void) { return false; }
-
-// --- Network: HTTPS and the transfer page's CGI ------------------------------
-
-// main.c tells TLS where the card's certificates are; there is no TLS.
-void tls_set_card_root(const char *sd_root) { (void)sd_root; }
-bool tls_available(void) { return false; }
-
-// thttpd (the Wi-Fi transfer server) started this same binary as its CGI
-// program. Without the server that never happens, so main() always runs the
-// player.
-bool webcgi_should_run(int argc, char **argv) { (void)argc; (void)argv; return false; }
-int webcgi_main(void) { return 1; }
-
-// --- Network: update over the internet --------------------------------------
-//
-// The update card offers only "From SD card" in the slim build (fwupdate.c), so
-// none of these is reached from the screen; they keep the rest of that file
-// linking. ota_busy() is asked by the power code: never busy.
-
-bool ota_busy(void) { return false; }
-bool ota_check_start(void) { return false; }
-bool ota_download_start(void) { return false; }
-void ota_cancel(void) {}
-void ota_acknowledge(void) {}
-ota_state_t ota_state(void) { return OTA_IDLE; }
-ota_result_t ota_result(void) { return OTA_NO_NETWORK; }
-const char *ota_installed_version(void) { return ""; }
-void ota_progress(long *done, long *total) {
-	if (done) {
-		*done = 0;
-	}
-	if (total) {
-		*total = 0;
-	}
-}
-// An empty release, never NULL: fwupdate.c reads its fields without checking.
-const ota_release_t *ota_release(void) {
-	static const ota_release_t none = {0};
-	return &none;
-}
 
 #endif // SONIX_SLIM
