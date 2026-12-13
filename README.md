@@ -294,6 +294,12 @@ with one change:
 | `module_driver/axp2101.sh` | `charge_voltage_limit` 4400 → 4350 mV, `charge_term_current` 100 → 50 mA | a gentler charge for a longer battery life, as the Hiby-R1-Mod does; `dcdc3_always_pwmmode=1` stays, the PWM rail keeps the DAC supply quiet |
 | `usr/bin/mount_ubifs.sh` | user data mounted `-o noatime` instead of `-o sync` | `sync` writes every settings change to flash at once and blocks while it does. The settings file is already replaced atomically (write, then rename), so a power cut leaves either the old settings or the new ones. The cost is that a change made in the last few seconds before a power cut can be lost. |
 
+**Updates come from this fork.** The R1 image's `system-info.json` names
+`justin-day-pursuit/sonix-player` as its `ota-repo`, so the update over Wi-Fi
+looks for releases here, never upstream: an upstream release would replace the
+slim build with the full player. With no releases published here, the check
+simply finds nothing.
+
 **Packing on a Mac.** The packer runs on macOS's own bash 3.2 and BSD `sed`
 too. Before this fork, a `case` inside `$( ... )` and a GNU-only `sed` label
 stopped it there. On the R1 with the stock kernel:
