@@ -41,19 +41,35 @@
 // the delay: bluealsa decodes into the first, this thread reads from it and
 // writes into the second, which is the DAC's.
 //
-// Both are deliberately short. The player's own playback opens a deep output
-// buffer because nothing is waiting on it; here something is -- a video on the
-// phone whose picture is not going through the player -- and a delay that does
-// not matter for music is plainly wrong against moving lips.
+// Upstream keeps both short (80 and 120 ms), for a video on the phone whose
+// picture does not go through the player: a long delay would be wrong against
+// moving lips.
 //
-// Short buffers are also where dropouts come from, so both are settings. Raise
-// them if the audio breaks up:
+// This fork is for music only, so it keeps them long instead (SONIX_SLIM), for
+// two reasons:
+//   - Bluetooth arrives in bursts, and a busy phone, or Wi-Fi sharing the R1's
+//     Broadcom radio, can stall it for 100-200 ms. The DAC's side has to play
+//     through the gap.
+//   - The phone's sample clock and the R1's are never exactly the same, and
+//     nothing resamples between them (on purpose: it would touch every
+//     sample). A typical 50 ppm mismatch drains or fills the buffers by about
+//     3 ms a minute; the longer they are, the longer before that becomes a
+//     click -- about every 40 minutes at 120 ms, every 3 hours at 600.
+// The price is about 0.9 s between the phone and the ear, which for music only
+// shows as a pause or a skip pressed on the phone taking that long to be heard.
+//
+// Both are still settings, and override the defaults below:
 //
 //   [bluetooth]
-//   receiver_capture_ms = 80    bluealsa's side
-//   receiver_output_ms  = 120   the DAC's side
+//   receiver_capture_ms = 300    bluealsa's side
+//   receiver_output_ms  = 600    the DAC's side
+#if SONIX_SLIM
+#define CAPTURE_MS_DEFAULT 300
+#define OUTPUT_MS_DEFAULT 600
+#else
 #define CAPTURE_MS_DEFAULT 80
 #define OUTPUT_MS_DEFAULT 120
+#endif
 
 // Below this neither side has room for a late turn of this thread, whatever the
 // config says.

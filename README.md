@@ -288,15 +288,22 @@ bit-perfect mode or on DSD, and is saved as `[harmonic] enabled` and `level`.
 **Effects on Bluetooth receiver audio.** Music sent from a phone to the R1
 (Bluetooth receiver) now goes through the same effects as a file on the card,
 in the same order: equaliser with PEQ and MSEB, soundfield, crossfeed, mono,
-balance, Harmonic. Bit-perfect mode skips them. The receiver's two buffers --
-bluealsa's side and the DAC's side, in milliseconds -- are still settings in
-the player's config file, for when the audio breaks up (raise them) or lags
-behind a video on the phone (lower them):
+balance, Harmonic. Bit-perfect mode skips them.
+
+**Bluetooth receiver tuned for music, not video.** Upstream keeps the
+receiver's two buffers short (80 and 120 ms) so a video on the phone stays in
+sync. This fork is music-only, so they default to 300 ms (bluealsa's side) and
+600 ms (the DAC's side): enough to play through the 100-200 ms stalls a busy
+phone or Wi-Fi on the shared Broadcom radio can cause, and to stretch the drift
+between the phone's clock and the R1's from a click about every 40 minutes to
+one about every 3 hours. The cost is about 0.9 s between phone and ear, which
+only shows as a pause or skip on the phone taking that long. Both are settings
+in the player's config file:
 
 ```ini
 [bluetooth]
-receiver_capture_ms = 80
-receiver_output_ms = 120
+receiver_capture_ms = 300
+receiver_output_ms = 600
 ```
 
 ### The ABI check
