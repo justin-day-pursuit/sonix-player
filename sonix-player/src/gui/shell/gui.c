@@ -617,11 +617,16 @@ void gui_init(gui_config_t *cfg) {
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
 	wireless_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): streaming.
 	streaming_screen = lv_obj_create(NULL);
 	radiopage_screen = lv_obj_create(NULL);
+#endif
 	dacpage_screen = lv_obj_create(NULL);
+#if !SONIX_SLIM
 	radiolist_screen = lv_obj_create(NULL);
 	radiosearch_screen = lv_obj_create(NULL);
+#endif
 	wifisettings_screen = lv_obj_create(NULL);
 	btsettings_screen = lv_obj_create(NULL);
 	btaudio_screen = lv_obj_create(NULL);
@@ -680,8 +685,10 @@ void gui_init(gui_config_t *cfg) {
 
 	// streaming section: three services that are not implemented yet, so the
 	// page exists and is walkable but its tiles say so when tapped.
+#if !SONIX_SLIM
 	// radio before the section, so its tile has somewhere to point.
-	radiopage_init(cfg);
+	radiopage_init(cfg); // left out of the slim build: streaming
+#endif
 	dacpage_init(cfg);
 	// After dacpage: the More section points at its pages.
 #if !SONIX_SLIM
@@ -706,7 +713,9 @@ void gui_init(gui_config_t *cfg) {
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here
 	imageview_init(cfg); // likewise, for a picture
 	filespage_init(cfg);
-	streaming_init(cfg);
+#if !SONIX_SLIM
+	streaming_init(cfg); // left out of the slim build: streaming
+#endif
 
 	player_init(cfg);
 
@@ -754,7 +763,9 @@ void gui_init(gui_config_t *cfg) {
 		// one gesture doing two contradictory things. The back swipe is the
 		// only way out of it.
 		medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, wireless_screen,
-		streaming_screen,		 radiopage_screen,	radiolist_screen,	radiosearch_screen,
+#if !SONIX_SLIM
+		streaming_screen,		 radiopage_screen,	radiolist_screen,	radiosearch_screen, // streaming
+#endif
 		morepage_screen,
 	};
 	for (size_t i = 0; i < sizeof(player_swipe_screens) / sizeof(player_swipe_screens[0]); i++) {
@@ -776,8 +787,10 @@ void gui_init(gui_config_t *cfg) {
 #endif
 		wireless_screen,
 		wifisettings_screen,
-		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,
-		radiopage_screen,  radiolist_screen, radiosearch_screen,
+		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,
+#if !SONIX_SLIM
+		streaming_screen, radiopage_screen,  radiolist_screen, radiosearch_screen, // streaming
+#endif
 		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  metronomepage_screen,
 #if !SONIX_SLIM
 		gearboypage_screen, // left out of the slim build

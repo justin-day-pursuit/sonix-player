@@ -1735,6 +1735,10 @@ static void open_album_cb(void *user) {
 		return;
 	}
 
+#if !SONIX_SLIM
+	// Left out of the slim build (SONIX_SLIM, see the Makefile): podcasts, Qobuz
+	// and Tidal reopen their album on the service. Without streaming every track
+	// is a local file, which the code after this looks up in the library.
 	// Podcasts come first, because there is no album to show: the other episodes
 	// are what is wanted. The feed id was kept by the sidecar file when the
 	// episode was downloaded; the "album" title alone would not do, because two
@@ -1790,6 +1794,7 @@ static void open_album_cb(void *user) {
 		switcher_set_player_return(tidal_list_screen);
 		return;
 	}
+#endif // !SONIX_SLIM
 
 	char album[256];
 	if (!library_track_album_value(state.current_file, album, sizeof(album)) || !album[0]) {

@@ -61,6 +61,8 @@ endif
 #   lyrics       system/library/lrclib.c, gui/nowplaying/lyricsearch.c
 #                (downloading words from LRCLIB; lyrics on the card still show)
 #   scrobbling   system/lastfm, system/listenbrainz and their settings pages
+#   streaming    system/streaming, gui/streaming: Tidal, Qobuz, internet radio
+#                and podcasts (and the streaming-keys file they read)
 #
 # What the rest of the player still asks of them is answered by
 # src/system/core/slim_stubs.c ("is a game running?" -- no), and the few menu
@@ -78,7 +80,8 @@ SLIM_EXCLUDE = src/gb/% src/gui/gearboy/% src/system/gearboy/% src/gui/flappybir
 			   src/gui/ebook/% src/system/ebook/% \
 			   src/system/library/lrclib.c src/gui/nowplaying/lyricsearch.c \
 			   src/system/lastfm/% src/system/listenbrainz/% \
-			   src/gui/settings/lastfmsettings.c src/gui/settings/listenbrainzsettings.c
+			   src/gui/settings/lastfmsettings.c src/gui/settings/listenbrainzsettings.c \
+			   src/system/streaming/% src/gui/streaming/%
 # The Game Boy core is left out with the games, so its menu entry goes too
 # (morepage.c tests GB_CORE).
 ifeq ($(SONIX_SLIM),1)

@@ -253,6 +253,7 @@ This fork builds a smaller, offline player by default (`SONIX_SLIM=1` in
 | Ebook reader | the reader and its More tile |
 | Lyrics download | the LRCLIB search; lyrics in an `.lrc` beside the file still show |
 | Scrobbling | Last.fm and ListenBrainz, and their rows in Settings > Music; play counts are still kept |
+| Streaming | Tidal, Qobuz, internet radio and podcasts: the Streaming tile on the main menu, and their entries in the track menu and playlists |
 
 Their source stays in the tree unchanged, so upstream changes still merge
 cleanly. The Makefile leaves the files out (`SLIM_EXCLUDE`),
