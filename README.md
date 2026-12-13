@@ -272,6 +272,41 @@ cleanly. The Makefile leaves the files out (`SLIM_EXCLUDE`),
 still asks them, and the menu entries are wrapped in `#if !SONIX_SLIM`.
 `make target SONIX_SLIM=0` builds the full upstream player.
 
+**The firmware image follows the binary.** The packer reads `sonix_player` and
+packs to match. A slim binary never names `/usr/bin/shairport_on.sh`, which the
+full one runs to start AirPlay, so the packer can tell the two apart. For a
+slim binary it leaves out what nothing can use any more (`SLIM_UNUSED` in
+`sonix_firmware_packer.sh`, about 3.3 MB):
+
+- the stock AirPlay receiver, `shairport`, and its scripts;
+- the Game Boy title databases;
+- Flappy Bird's images and sounds;
+- the e-book fonts.
+
+It also stops warning about missing streaming keys. A full binary gets
+everything, as upstream.
+
+**Two stock scripts are replaced on the R1**, each copied from stock V2.0
+with one change:
+
+| file | change | why |
+|---|---|---|
+| `module_driver/axp2101.sh` | `charge_voltage_limit` 4400 → 4350 mV, `charge_term_current` 100 → 50 mA | a gentler charge for a longer battery life, as the Hiby-R1-Mod does; `dcdc3_always_pwmmode=1` stays, the PWM rail keeps the DAC supply quiet |
+| `usr/bin/mount_ubifs.sh` | user data mounted `-o noatime` instead of `-o sync` | `sync` writes every settings change to flash at once and blocks while it does. The settings file is already replaced atomically (write, then rename), so a power cut leaves either the old settings or the new ones. The cost is that a change made in the last few seconds before a power cut can be lost. |
+
+**Packing on a Mac.** The packer runs on macOS's own bash 3.2 and BSD `sed`
+too. Before this fork, a `case` inside `$( ... )` and a GNU-only `sed` label
+stopped it there. On the R1 with the stock kernel:
+
+```bash
+cd sonix-packer && ./sonix_firmware_packer.sh --strip-debug-tools
+```
+
+That packs `r1.upt` from `r1_original.upt`, with a rootfs of about 38 MB of
+the partition's 47 MB. `sonix_launch` is not installed: upstream's
+`sonix_player.sh` indents the line the packer looks for. That launcher script
+still reboots on its own when the player exits.
+
 ### Added in this fork
 
 **Harmonic Controller** (Settings > Music > Effects > Harmonic). HiBy's own

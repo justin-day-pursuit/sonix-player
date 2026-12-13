@@ -229,6 +229,25 @@ STOCK_DEBUG_TOOLS=(
 	'usr/lib/libbsd.so*' 'usr/lib/libpcreposix.so*' 'usr/lib/libiperf.so*'
 )
 
+# What a slim binary has no use for (SONIX_SLIM=1 in sonix-player's Makefile,
+# this fork's default: no AirPlay, games, e-book reader or streaming). Removed
+# after the overlay, so a file the assets bring goes too. A full binary keeps
+# all of it. How the two are told apart is below, at "slim or full".
+#
+#   usr/bin/shairport*           the stock AirPlay receiver and its scripts (the
+#                                assets bring their own shairport_on.sh); its
+#                                libssl and libcrypto stay, the player loads them
+#   GB-Database.dat ...          the Game Boy emulator's title databases
+#   usr/resource/sonix/gui/flappybird   the game's images and sounds
+#   usr/resource/sonix/fonts/ebook      the e-book reader's fonts
+SLIM_UNUSED=(
+	usr/bin/shairport usr/bin/shairport_on.sh usr/bin/shairport_off.sh
+	usr/resource/sonix/components/GB-Database.dat
+	usr/resource/sonix/components/GBC-Database.dat
+	usr/resource/sonix/gui/flappybird
+	usr/resource/sonix/fonts/ebook
+)
+
 # The working folders always go, whether the run succeeded or not.
 cleanup() { rm -rf "$WORK_DIR" "$SQUASH_DIR" "$MERGED_SQUASHFS" 2>/dev/null || true; }
 trap cleanup EXIT
@@ -400,6 +419,17 @@ done
 [ -n "$BUILDABLE" ] || die "no stock firmware to start from. Put at least one of
   r3proii_original.upt / r1_original.upt next to this script."
 
+# Slim or full. The full binary starts AirPlay by running
+# /usr/bin/shairport_on.sh and carries that name; the slim one leaves AirPlay
+# out and never names it. Read from the binary, so the image always matches it.
+if grep -qa "shairport_on.sh" "$PLAYER_BIN"; then
+	SLIM=0
+	say "    sonix_player is a full build: everything the assets bring is packed"
+else
+	SLIM=1
+	say "    sonix_player is a slim build: AirPlay, the games' and the e-book reader's files are left out"
+fi
+
 BINARY_STAMP="$(get_stamp "$PLAYER_BIN")"
 BUILD_STAMP="$BINARY_STAMP"
 # Anything not built by the release workflow (RELEASE_BUILD=1) is a development
@@ -540,14 +570,20 @@ remove_stock_paths() {
 	dangling="$(cd "$SQUASH_DIR" && find . -type l 2>/dev/null |
 		while IFS= read -r l; do
 			t="$(readlink "$l")"
-			case "$t" in
-			/*) ;;
-			*) t="/$(cd "$(dirname "$l")" && pwd -P | sed "s|^$(cd "$SQUASH_DIR" && pwd -P)||")/$t" ;;
-			esac
-			t="$(echo "$t" | sed -E ':a; s|/[^/]+/\.\./|/|; ta; s|/\./|/|g; s|//+|/|g')"
+			# if/test rather than case: macOS's bash 3.2 cannot parse a case
+			# pattern's ")" inside $( ... ), and this runs on a Mac too.
+			if [ "${t:0:1}" != "/" ]; then
+				t="/$(cd "$(dirname "$l")" && pwd -P | sed "s|^$(cd "$SQUASH_DIR" && pwd -P)||")/$t"
+			fi
+			# one -e per command: BSD sed (macOS) ends a label at the end of
+			# its expression, not at a ";"
+			t="$(echo "$t" | sed -E -e ':a' -e 's|/[^/]+/\.\./|/|' -e 'ta' -e 's|/\./|/|g' -e 's|//+|/|g')"
 			while IFS= read -r r; do
 				[ -n "$r" ] || continue
-				case "$t" in "$r"|"$r"/*) echo "${l#./}"; break ;; esac
+				if [ "$t" = "$r" ] || [ "${t#"$r"/}" != "$t" ]; then
+					echo "${l#./}"
+					break
+				fi
 			done <<< "$removed_paths"
 		done)"
 	[ -z "$dangling" ] || warn "symlinks left pointing at removed files: $(echo "$dangling" | tr '\n' ' ')"
@@ -724,9 +760,10 @@ build_one() {
 		rm -f "$SQUASH_DIR/$PLAIN_KEYS"
 		warn "$MODEL_DIR/$PLAIN_KEYS is in the clear and was left out; seal it with tools/seal_streamkeys.py"
 	fi
-	if [ ! -f "$SQUASH_DIR/usr/resource/sonix/components/streaming-keys.bin" ]; then
+	if [ "$SLIM" = "0" ] && [ ! -f "$SQUASH_DIR/usr/resource/sonix/components/streaming-keys.bin" ]; then
 		warn "no streaming-keys.bin in $MODEL_DIR: Tidal, Qobuz, podcasts, and Last.fm will be off"
 	fi
+
 
 	# The stock Wi-Fi/Bluetooth driver goes once bcm_wlbt_power and brcmfmac
 	# have taken its place: only when the module list no longer loads it.
@@ -811,6 +848,20 @@ build_one() {
 		[ -x "$SQUASH_DIR/$rel" ] || die "$rel is not executable in the image.
 	  Nothing would start the player and the device would sit on its boot logo."
 	done
+
+	# A slim binary's leftovers: see SLIM_UNUSED. After the permissions above,
+	# which walk every file the assets brought.
+	if [ "$SLIM" = "1" ]; then
+		slim_kb=0
+		for rel in "${SLIM_UNUSED[@]}"; do
+			[ -e "$SQUASH_DIR/$rel" ] || continue
+			kb="$(du -sk "$SQUASH_DIR/$rel" | awk '{print $1}')"
+			slim_kb=$((slim_kb + kb))
+			rm -rf "$SQUASH_DIR/$rel"
+			say "    $rel removed (not in the slim build), ${kb} KB"
+		done
+		say "    slim build: ${slim_kb} KB left out"
+	fi
 	say ""
 
 	# ==========================================================================
