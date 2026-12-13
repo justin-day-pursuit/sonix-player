@@ -641,6 +641,7 @@ static void delete_cb(lv_event_t *e) {
 // rebuilt from what the setup learned, so it can be softened or firmed up later
 // without doing the check again.
 static int strength_from_slider(void) { return (int)lv_slider_get_value(strength_slider) * 10; }
+#define STRENGTH_STEPS (TUNE_STRENGTH_MAX / 10 + 1)
 
 static void strength_moved_cb(lv_event_t *e) {
 	(void)e;
@@ -654,7 +655,7 @@ static void strength_released_cb(lv_event_t *e) {
 	int type = detail.type >= 0 ? detail.type : TUNE_TYPE_HEADPHONES;
 	tune_build(&detail.hearing, detail.tastes, (tune_type_t)type, detail.strength, &r);
 	sound_settings_t s;
-	soundprofile_compose(&detail.s, &r, &s);
+	soundprofile_compose(&detail.s, &r, detail.balance_ok, &s);
 	detail.s = s;
 	soundprofile_save(&detail);
 	if (strcmp(detail_name, soundprofile_active()) == 0) {
@@ -740,9 +741,8 @@ static void rebuild_detail(void) {
 	}
 
 	if (detail.tuned && detail.hearing.done) {
-		lv_obj_t *card = settingsrow_slider(detail_list, "soundprofile_strength", 11, &strength_value, &strength_slider,
-											strength_moved_cb);
-		(void)card;
+		settingsrow_slider(detail_list, "soundprofile_strength", STRENGTH_STEPS, &strength_value, &strength_slider,
+						   strength_moved_cb);
 		lv_slider_set_value(strength_slider, detail.strength / 10, LV_ANIM_OFF);
 		lv_label_set_text_fmt(strength_value, "%d %%", detail.strength);
 		lv_obj_add_event_cb(strength_slider, strength_released_cb, LV_EVENT_RELEASED, NULL);

@@ -15,7 +15,9 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
+#include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/eq.h"
 #include "src/system/audio/soundprofile.h"
 #include "src/system/audio/soundtune.h"
 #include "src/system/audio/tonegen.h"
@@ -36,17 +38,28 @@ typedef enum {
 	STEP_REVIEW,
 } step_t;
 
-// The hearing check, tuned by hand. Levels are tenths of a dB below full scale.
-#define H_START_LEVEL (-900)	// where the very first tone begins: well below hearing at any normal volume
-#define H_MIN_LEVEL (-1100)		// the quietest start a restart may go down to
+// The hearing check. Levels are tenths of a dB below full scale.
+#define H_START_LEVEL (-1050)	// the very first tone: below hearing at any normal volume
+#define H_MIN_LEVEL (-1200)		// the quietest start a restart may go down to
 #define H_MAX_LEVEL (-200)		// never louder than -20 dBFS: a safety ceiling, not a test level
-#define H_STEP_FIRST 50			// the first pass rises 5 dB a beep, to find the area quickly
-#define H_STEP_FINE 25			// later passes rise 2.5 dB a beep, for the answer
-#define H_BELOW 150				// later passes start 15 dB under the last answer
-#define H_AGREE 100				// two answers within 10 dB of each other are trusted
+#define H_WARMUP_LEVEL (-450)	// the warm-up's clearly audible beeps
+#define H_WARMUP_TAPS 4			// warm-up taps that set the tap-delay window
+#define H_DEFAULT_MIN_DELAY 150 // the window's opening without a warm-up, ms after a beep
+#define H_RESPONSE_WINDOW 1000	// how long the window stays open, ms
+#define H_STEP_COARSE 50		// the coarse pass rises 5 dB a beep, to find the area quickly
+#define H_STEP_FINE 25			// fine passes rise 2.5 dB a beep; finer gains under 0.2 dB
+#define H_FINE_PASSES 3			// fine passes per pitch, combined by their median
+#define H_BELOW_FINE 150		// fine passes start 15 dB under the coarse answer
+#define H_BELOW_NEXT 200		// the next pitch's coarse pass starts 20 dB under the last result
+#define H_AGREE 100				// fine answers within 10 dB of each other are trusted
 #define H_BEEPS_AT_MAX 3		// beeps at the ceiling with no tap: the pitch is marked not heard
 #define H_GAP_MS 900			// silence between two trials, so the next one cannot be anticipated
 #define H_TICK_MS 50
+
+// The A/B pairs' shared clip guard sits this far below the bigger boost of the
+// two: neighbouring bands overlap and a curve can peak a little above its
+// highest band.
+#define T_GUARD_MARGIN 20
 
 // The order the pitches are tested in: 1 kHz first, the easiest to hear and
 // the one audiologists start from, then up, then down. Indices into
@@ -54,8 +67,9 @@ typedef enum {
 static const int H_ORDER[TUNE_TEST_FREQS] = {2, 3, 4, 5, 1, 0};
 
 // The listening choices, in the order they are asked.
-static const tune_taste_t TASTE_ORDER[TUNE_TASTES] = {TUNE_TASTE_BASS, TUNE_TASTE_TREBLE, TUNE_TASTE_VOCALS,
-													   TUNE_TASTE_WARMTH, TUNE_TASTE_SPACE};
+// Vocals last: the weakest evidence of the five, and it can be skipped.
+static const tune_taste_t TASTE_ORDER[TUNE_TASTES] = {TUNE_TASTE_BASS, TUNE_TASTE_TREBLE, TUNE_TASTE_WARMTH,
+													   TUNE_TASTE_SPACE, TUNE_TASTE_VOCALS};
 // The line under each question, saying what to listen for.
 static const char *const TASTE_NOTE[TUNE_TASTES] = {
 	[TUNE_TASTE_BASS] = "soundprofile_taste_bass_note",		[TUNE_TASTE_TREBLE] = "soundprofile_taste_treble_note",
@@ -87,22 +101,32 @@ static struct {
 	char name[SOUNDPROFILE_NAME_MAX + 1];
 	char again[SOUNDPROFILE_NAME_MAX + 1]; // the profile being set up again, if any
 	bool bind;
+	bool apply_balance;		// the listener turned on the suggested balance
 	bool music_was_playing; // before the hearing check paused it
+	int false_taps;			// taps in silent catch slots during the hearing check
+	int inconsistent;		// choices whose repeat disagreed with the first answer
 } wz;
 
 // The hearing check in progress.
 static struct {
-	int ear, order;	   // which ear, and which entry of H_ORDER
-	int pass;		   // 0, 1 or 2
-	int level, step;   // the level the next beep plays at, and how much each beep adds
-	int start;		   // where this trial began
-	int mark;		   // tonegen_beeps() when this trial began
-	int seen;		   // the beep count last looked at
-	int at_max;		   // beeps played at the ceiling
-	int restarts;	   // trials begun again because the first beep was already heard
-	int answer[3];	   // the passes' results
-	int last_result;   // this ear's previous pitch, to start the next one near it
-	uint32_t wait_until; // a silent gap before the next trial, lv_tick time
+	bool warmup;			  // measuring the tap delay first
+	int warm_n, warm_mark;	  // warm-up taps so far; tonegen_beeps() when it began
+	int warm_delay[H_WARMUP_TAPS];
+	int min_delay, max_delay; // where after a beep a tap may land to answer it, ms
+	int volume;				  // the volume the check runs at
+	int ear, order;			  // which ear, and which entry of H_ORDER
+	int pass;				  // 0 coarse, then 1..H_FINE_PASSES (+1 extra)
+	bool extra;				  // the extra pass for scattered answers is running
+	int level, step;		  // the level the next beep plays at, and how much each beep adds
+	int start;				  // where this trial began
+	int mark;				  // tonegen_beeps() when this trial's beeps began, -1 in the gap
+	int seen;				  // the beep count last looked at
+	int at_max;				  // beeps played at the ceiling
+	int restarts;			  // trials begun again because the first beep was already heard
+	int coarse;				  // the coarse pass's answer
+	int answer[H_FINE_PASSES + 2];
+	int last_result;		  // this ear's previous pitch, to start the next one near it
+	uint32_t wait_until;	  // a silent gap before the next trial, lv_tick time
 	lv_obj_t *status, *bar;
 } hc;
 
@@ -111,13 +135,14 @@ static struct {
 	int index;		// into TASTE_ORDER
 	tune_ladder_t ladder;
 	bool swapped;	// Option 1 is step_b instead of step_a
+	bool last_swapped;
 	int selected;	// 0 = Option 1, 1 = Option 2
 	lv_obj_t *opt[2];
 } tc;
 
 // The review page's live parts.
 static struct {
-	lv_obj_t *bars, *strength_value, *strength_slider, *name_value, *bind_switch;
+	lv_obj_t *bars, *strength_value, *strength_slider, *name_value, *bind_switch, *balance_switch;
 } rv;
 
 bool profilewizard_running(void) { return wz.running; }
@@ -236,7 +261,7 @@ static void apply_tastes(const int tastes[TUNE_TASTES]) {
 	tune_result_t r;
 	tune_build(&wz.hearing, tastes, (tune_type_t)wz.type, wz.strength, &r);
 	sound_settings_t s;
-	soundprofile_compose(&wz.start, &r, &s);
+	soundprofile_compose(&wz.start, &r, wz.apply_balance, &s);
 	soundprofile_apply_settings(&s);
 	wz.start_changed = true;
 }
@@ -288,6 +313,7 @@ static void finish(void) {
 	wz.running = false;
 	lv_timer_pause(timer);
 	tonegen_stop();
+	eq_hold_pregain(false, 0);
 	if (!wz.saved && wz.start_changed) {
 		soundprofile_apply_settings(&wz.start);
 	}
@@ -403,6 +429,20 @@ static void build_volume(void) {
 
 // ---------------------------------------------------------------------------
 // 3. the hearing check
+//
+// Shaped by what research on home hearing tests found
+// (docs/sound-tuning-research.md):
+//   - pulsed beeps, which people find easier and guess on less;
+//   - a short warm-up at a clearly audible level that measures how long this
+//     listener takes to tap, so each tap is credited to the beep it answers
+//     and not to the one playing when the finger lands;
+//   - per pitch, one coarse pass in 5 dB steps to find the area, then three
+//     fine passes in 2.5 dB steps, combined by their median; one more if they
+//     spread over 10 dB, and the pitch is left out if they still disagree;
+//   - random gaps and silent "catch" slots (tonegen.c): a tap in silence is a
+//     guess, and that pass starts again;
+//   - 250 Hz last, the pitch room noise and a loose fit disturb most;
+//   - the volume must not move: if it does, the check starts again.
 // ---------------------------------------------------------------------------
 
 static void skip_hearing_cb(lv_event_t *e) {
@@ -420,6 +460,7 @@ static void build_hearing_intro(void) {
 }
 
 static int h_freq(void) { return tune_test_freq[H_ORDER[hc.order]]; }
+static int h_ear(void) { return hc.ear == TUNE_EAR_LEFT ? TONE_EAR_LEFT : TONE_EAR_RIGHT; }
 
 static void h_paint_status(void) {
 	if (!hc.status) {
@@ -427,17 +468,20 @@ static void h_paint_status(void) {
 	}
 	char text[160];
 	if (!tonegen_ready()) {
-		snprintf(text, sizeof(text), "%s", tr(tonegen_failed() ? "soundprofile_tones_failed" : "soundprofile_getting_ready"));
+		snprintf(text, sizeof(text), "%s",
+				 tr(tonegen_failed() ? "soundprofile_tones_failed" : "soundprofile_getting_ready"));
+	} else if (hc.warmup) {
+		snprintf(text, sizeof(text), "%s", tr("soundprofile_warmup_status"));
 	} else {
 		snprintf(text, sizeof(text), tr("soundprofile_hearing_status"),
 				 tr(hc.ear == TUNE_EAR_LEFT ? "soundprofile_left_ear" : "soundprofile_right_ear"), h_freq());
 	}
 	lv_label_set_text(hc.status, text);
-	lv_bar_set_value(hc.bar, hc.ear * TUNE_TEST_FREQS + hc.order, LV_ANIM_OFF);
+	lv_bar_set_value(hc.bar, hc.warmup ? 0 : hc.ear * TUNE_TEST_FREQS + hc.order, LV_ANIM_OFF);
 }
 
 // Begins a rising tone at `start`, after a short silent gap. A few decibels of
-// randomness in the start keeps the listener from tapping on a rhythm.
+// randomness in the start keeps the listener from tapping on a count.
 static void h_begin_trial(int start, int step) {
 	start += (rand() % 5 - 2) * 10;
 	if (start < H_MIN_LEVEL) {
@@ -450,15 +494,68 @@ static void h_begin_trial(int start, int step) {
 	hc.level = start;
 	hc.step = step;
 	hc.at_max = 0;
-	tonegen_set(h_freq(), hc.ear == TUNE_EAR_LEFT ? TONE_EAR_LEFT : TONE_EAR_RIGHT, hc.level, false);
+	tonegen_set(h_freq(), h_ear(), hc.level, false);
 	hc.wait_until = lv_tick_get() + H_GAP_MS;
 	hc.mark = -1; // set when the gap ends and the beeps start
 }
 
-// The next pitch, or the next ear, or the end of the check.
-static void h_next_pitch(void) {
+// The pitch's first, coarse pass.
+static void h_begin_pitch(int start) {
 	hc.pass = 0;
 	hc.restarts = 0;
+	hc.extra = false;
+	h_paint_status();
+	h_begin_trial(start, H_STEP_COARSE);
+}
+
+// Starts the whole check: the warm-up first, at 1 kHz in both ears.
+static void h_begin_check(void) {
+	memset(&wz.hearing, 0, sizeof(wz.hearing));
+	hc.ear = 0;
+	hc.order = 0;
+	hc.warmup = true;
+	hc.warm_n = 0;
+	hc.min_delay = H_DEFAULT_MIN_DELAY;
+	hc.max_delay = H_DEFAULT_MIN_DELAY + H_RESPONSE_WINDOW;
+	hc.last_result = H_START_LEVEL + H_BELOW_NEXT;
+	hc.volume = get_volume_percent();
+	tonegen_set(1000, TONE_EAR_BOTH, H_WARMUP_LEVEL, true);
+	hc.warm_mark = tonegen_beeps();
+	h_paint_status();
+}
+
+// The warm-up is over: the listener's tap delay sets the window a tap may land
+// in after the beep it answers.
+static void h_end_warmup(void) {
+	hc.warmup = false;
+	if (hc.warm_n >= 3) {
+		int d[H_WARMUP_TAPS];
+		memcpy(d, hc.warm_delay, sizeof(int) * (size_t)hc.warm_n);
+		for (int i = 1; i < hc.warm_n; i++) { // a tiny insertion sort
+			for (int j = i; j > 0 && d[j - 1] > d[j]; j--) {
+				int t = d[j];
+				d[j] = d[j - 1];
+				d[j - 1] = t;
+			}
+		}
+		int typical = d[hc.warm_n / 2];
+		// Quieter beeps take a little longer to answer than clear ones, so the
+		// window opens a quarter second before the typical delay and stays open
+		// a second.
+		hc.min_delay = typical - 250;
+		if (hc.min_delay < 100) {
+			hc.min_delay = 100;
+		} else if (hc.min_delay > 700) {
+			hc.min_delay = 700;
+		}
+		hc.max_delay = hc.min_delay + H_RESPONSE_WINDOW;
+	}
+	printf("profilewizard: tap delay window %d..%d ms (%d warm-up taps)\n", hc.min_delay, hc.max_delay, hc.warm_n);
+	h_begin_pitch(H_START_LEVEL);
+}
+
+// The next pitch, or the next ear, or the end of the check.
+static void h_next_pitch(void) {
 	hc.order++;
 	if (hc.order >= TUNE_TEST_FREQS) {
 		hc.order = 0;
@@ -472,10 +569,9 @@ static void h_next_pitch(void) {
 		// The second ear starts near where the first ear's 1 kHz answer was.
 		int first = H_ORDER[0];
 		hc.last_result = wz.hearing.valid[TUNE_EAR_LEFT][first] ? wz.hearing.threshold_tenths[TUNE_EAR_LEFT][first]
-																: H_START_LEVEL + H_BELOW;
+																: H_START_LEVEL + H_BELOW_NEXT;
 	}
-	h_paint_status();
-	h_begin_trial(hc.last_result - H_BELOW, H_STEP_FIRST);
+	h_begin_pitch(hc.last_result - H_BELOW_NEXT);
 }
 
 static void h_record(bool heard, int level) {
@@ -488,67 +584,135 @@ static void h_record(bool heard, int level) {
 	h_next_pitch();
 }
 
-static void hear_cb(lv_event_t *e) {
-	(void)e;
-	if (!tonegen_ready() || hc.mark < 0) {
-		return; // nothing has played yet
+static void sort_ints(int *v, int n) {
+	for (int i = 1; i < n; i++) {
+		for (int j = i; j > 0 && v[j - 1] > v[j]; j--) {
+			int t = v[j];
+			v[j] = v[j - 1];
+			v[j - 1] = t;
+		}
 	}
-	int beeps = tonegen_beeps() - hc.mark;
-	if (beeps <= 0) {
+}
+
+// One pass answered at `heard`.
+static void h_pass_done(int heard) {
+	hc.answer[hc.pass] = heard;
+	if (hc.pass == 0) {
+		hc.coarse = heard; // the area found; the fine passes start below it
+	}
+	int fine_done = hc.pass; // fine passes are 1..H_FINE_PASSES (+1 extra)
+	if (fine_done < H_FINE_PASSES) {
+		hc.pass++;
+		hc.restarts = 0;
+		h_begin_trial(hc.coarse - H_BELOW_FINE, H_STEP_FINE);
 		return;
 	}
-	int heard = tonegen_last_beep_level();
 
+	int v[H_FINE_PASSES + 1];
+	int n = fine_done;
+	memcpy(v, &hc.answer[1], sizeof(int) * (size_t)n);
+	sort_ints(v, n);
+	if (n == H_FINE_PASSES) {
+		if (v[n - 1] - v[0] <= H_AGREE) {
+			h_record(true, v[n / 2]); // the median
+			return;
+		}
+		// They disagree: one more pass, then the three closest decide.
+		hc.extra = true;
+		hc.pass++;
+		hc.restarts = 0;
+		h_begin_trial(hc.coarse - H_BELOW_FINE, H_STEP_FINE);
+		return;
+	}
+	// Four answers: the tighter of the two runs of three, if it agrees.
+	int low = v[2] - v[0], high = v[3] - v[1];
+	if (low <= H_AGREE && low <= high) {
+		h_record(true, v[1]);
+	} else if (high <= H_AGREE) {
+		h_record(true, v[2]);
+	} else {
+		printf("profilewizard: %d Hz answers too scattered; left out\n", h_freq());
+		h_record(false, 0); // too scattered to trust: no correction here
+	}
+}
+
+static void hear_cb(lv_event_t *e) {
+	(void)e;
+	if (!tonegen_ready()) {
+		return;
+	}
+	unsigned now = tonegen_now_ms();
+	tone_slot_t slot;
+
+	if (hc.warmup) {
+		// Any audible warm-up beep 80 ms to 1.5 s before the tap: how long it
+		// took is this listener's tap delay.
+		if (tonegen_slot_for_tap(now, 80, 1500, &slot) && !slot.catch_slot && hc.warm_n < H_WARMUP_TAPS) {
+			hc.warm_delay[hc.warm_n++] = (int)(now - slot.onset_ms);
+			if (hc.warm_n >= H_WARMUP_TAPS) {
+				h_end_warmup();
+			}
+		}
+		return;
+	}
+	if (hc.mark < 0) {
+		return; // the silent gap before a trial
+	}
+	if (!tonegen_slot_for_tap(now, hc.min_delay, hc.max_delay, &slot) || slot.beep_no <= hc.mark) {
+		return; // too soon after a beep, long after one, or from before this trial
+	}
+	if (slot.catch_slot) {
+		// A tap answering silence: a guess. The pass starts over.
+		wz.false_taps++;
+		h_begin_trial(hc.start, hc.step);
+		return;
+	}
 	// Heard on the very first beep: the trial started too loud to measure
-	// anything. Start it again lower, at most twice.
-	if (beeps == 1 && hc.restarts < 2 && hc.start > H_MIN_LEVEL) {
+	// anything. Start again 20 dB lower, at most twice.
+	if (slot.beep_no - hc.mark == 1 && hc.restarts < 2 && hc.start > H_MIN_LEVEL) {
 		hc.restarts++;
 		h_begin_trial(hc.start - 200, hc.step);
 		return;
 	}
-
-	hc.answer[hc.pass] = heard;
-	if (hc.pass == 0) {
-		hc.pass = 1;
-		hc.restarts = 0;
-		h_begin_trial(heard - H_BELOW, H_STEP_FINE);
-		return;
-	}
-	if (hc.pass == 1) {
-		int a = hc.answer[0], b = hc.answer[1];
-		if (abs(a - b) <= H_AGREE) {
-			h_record(true, (a + b) / 2);
-		} else {
-			hc.pass = 2;
-			hc.restarts = 0;
-			h_begin_trial((a < b ? a : b) - H_BELOW, H_STEP_FINE);
-		}
-		return;
-	}
-	// Three answers: the two that agree best.
-	int *x = hc.answer;
-	int d01 = abs(x[0] - x[1]), d02 = abs(x[0] - x[2]), d12 = abs(x[1] - x[2]);
-	int result = d01 <= d02 && d01 <= d12 ? (x[0] + x[1]) / 2 : d02 <= d12 ? (x[0] + x[2]) / 2 : (x[1] + x[2]) / 2;
-	h_record(true, result);
+	h_pass_done(slot.level);
 }
 
 static void skip_tone_cb(lv_event_t *e) {
 	(void)e;
+	if (hc.warmup) {
+		h_end_warmup();
+		return;
+	}
 	h_record(false, 0);
 }
 
-// Every 50 ms: start the beeps after the gap, raise the level once per beep,
-// and give up on a pitch that is not heard even at the ceiling.
+// Every 50 ms: start the beeps after the gap, raise the level once per audible
+// beep, give up on a pitch not heard even at the ceiling, and start over if
+// the volume moved.
 static void hearing_tick(void) {
 	h_paint_status();
 	if (!tonegen_ready()) {
+		return;
+	}
+	if (get_volume_percent() != hc.volume) {
+		// Every answer so far was at the old volume and compares with nothing
+		// measured at the new one.
+		toast_plain("soundprofile_volume_changed");
+		h_begin_check();
+		return;
+	}
+	if (hc.warmup) {
+		// Twelve beeps with too few taps: carry on with the usual window.
+		if (tonegen_beeps() - hc.warm_mark > 12) {
+			h_end_warmup();
+		}
 		return;
 	}
 	if (hc.mark < 0) {
 		if ((int32_t)(lv_tick_get() - hc.wait_until) < 0) {
 			return;
 		}
-		tonegen_set(h_freq(), hc.ear == TUNE_EAR_LEFT ? TONE_EAR_LEFT : TONE_EAR_RIGHT, hc.level, true);
+		tonegen_set(h_freq(), h_ear(), hc.level, true);
 		hc.mark = hc.seen = tonegen_beeps();
 		return;
 	}
@@ -568,20 +732,19 @@ static void hearing_tick(void) {
 	if (hc.level > H_MAX_LEVEL) {
 		hc.level = H_MAX_LEVEL;
 	}
-	tonegen_set(h_freq(), hc.ear == TUNE_EAR_LEFT ? TONE_EAR_LEFT : TONE_EAR_RIGHT, hc.level, true);
+	tonegen_set(h_freq(), h_ear(), hc.level, true);
 }
 
 static void build_hearing(void) {
 	add_step_header();
-	memset(&wz.hearing, 0, sizeof(wz.hearing));
 	memset(&hc, 0, sizeof(hc));
-	hc.last_result = H_START_LEVEL + H_BELOW;
 
 	// The music is paused for the check: the tones need the output, and quiet.
 	wz.music_was_playing = audio_get_status() == AUDIO_STATUS_PLAYING;
 	if (wz.music_was_playing) {
 		player_key_play_pause();
 	}
+	wz.false_taps = 0;
 
 	hc.status = add_text("", &font_ui_24, false);
 	hc.bar = lv_bar_create(list);
@@ -616,28 +779,49 @@ static void build_hearing(void) {
 	add_button(list, "soundprofile_skip_tone", false, skip_tone_cb, NULL);
 
 	tonegen_start();
-	h_begin_trial(H_START_LEVEL, H_STEP_FIRST);
-	h_paint_status();
+	h_begin_check();
 	lv_timer_set_period(timer, H_TICK_MS);
 	lv_timer_resume(timer);
 }
 
 // ---------------------------------------------------------------------------
 // 4. listening choices
+//
+// Every pair is played at matched loudness: the player's equaliser normally
+// turns itself down by its biggest boost, which would make the boosted option
+// QUIETER, and a listener comparing the two hears loudness, not tone. So for
+// each pair both options share one clip guard, sized to the bigger boost of
+// the two, and the louder of the two (by tune_loudness_tenths) is turned down
+// by the difference (eq_hold_pregain).
 // ---------------------------------------------------------------------------
 
-// The candidate an option stands for, put in place so it is heard.
-static void t_apply_selected(void) {
+static void t_result_for(int step, tune_result_t *r) {
 	int tastes[TUNE_TASTES];
 	memcpy(tastes, wz.tastes, sizeof(tastes));
+	tastes[tc.ladder.taste] = step;
+	tune_build(&wz.hearing, tastes, (tune_type_t)wz.type, wz.strength, r);
+}
+
+// The candidate the selected option stands for, put in place so it is heard.
+static void t_apply_selected(void) {
+	tune_result_t ra, rb;
+	t_result_for(tc.ladder.step_a, &ra);
+	t_result_for(tc.ladder.step_b, &rb);
+	int la = tune_loudness_tenths(&ra), lb = tune_loudness_tenths(&rb);
+	int quieter = la < lb ? la : lb;
+	int peak = tune_peak_tenths(&ra) > tune_peak_tenths(&rb) ? tune_peak_tenths(&ra) : tune_peak_tenths(&rb);
+
 	bool b = (tc.selected == 1) != tc.swapped;
-	tastes[tc.ladder.taste] = b ? tc.ladder.step_b : tc.ladder.step_a;
-	apply_tastes(tastes);
+	sound_settings_t s;
+	soundprofile_compose(&wz.start, b ? &rb : &ra, false, &s);
+	soundprofile_apply_settings(&s);
+	wz.start_changed = true;
+	// The shared guard, and the louder option brought down to the quieter.
+	eq_hold_pregain(true, -(peak + T_GUARD_MARGIN) - ((b ? lb : la) - quieter));
+
 	paint_choice(tc.opt[0], tc.selected == 0);
 	paint_choice(tc.opt[1], tc.selected == 1);
 }
-
-void t_build_round(void);
 
 static void option_cb(lv_event_t *e) {
 	tc.selected = (int)(intptr_t)lv_event_get_user_data(e);
@@ -651,12 +835,13 @@ static void t_advance(void) {
 		return;
 	}
 	wz.tastes[tc.ladder.taste] = tc.ladder.result;
+	wz.inconsistent += tc.ladder.inconsistent;
 	tc.index++;
 	if (tc.index >= TUNE_TASTES) {
 		go(STEP_REVIEW);
 		return;
 	}
-	tune_ladder_start(&tc.ladder, TASTE_ORDER[tc.index]);
+	tune_ladder_start(&tc.ladder, TASTE_ORDER[tc.index], (tune_type_t)wz.type);
 	t_advance();
 }
 
@@ -670,6 +855,14 @@ static void keep_cb(lv_event_t *e) {
 static void cant_tell_cb(lv_event_t *e) {
 	(void)e;
 	tune_ladder_answer(&tc.ladder, -1);
+	t_advance();
+}
+
+// Vocals, the last and least certain choice, may be skipped outright.
+static void skip_question_cb(lv_event_t *e) {
+	(void)e;
+	tc.ladder.result = 0;
+	tc.ladder.finished = true;
 	t_advance();
 }
 
@@ -687,10 +880,16 @@ static void t_build_round(void) {
 						   : TASTE_NOTE[tc.ladder.taste];
 	add_text(tr(note), &font_ui_22, true);
 
-	// Which option is the change is decided by a coin each round, so the
-	// listener judges what they hear and not which button is "the boost".
-	tc.swapped = rand() & 1;
+	// Which option is the change is a coin toss each round, so the listener
+	// judges what they hear and not which button is "the boost". The repeat
+	// that checks an answer always swaps the sides of the question it repeats.
+	tc.swapped = tc.ladder.confirming ? !tc.last_swapped : (rand() & 1);
+	tc.last_swapped = tc.swapped;
 	tc.selected = 0;
+	if (tc.ladder.confirming) {
+		add_text(tr("soundprofile_taste_again"), &font_ui_20, true);
+	}
+
 	lv_obj_t *row = lv_obj_create(list);
 	lv_obj_remove_style_all(row);
 	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
@@ -706,6 +905,9 @@ static void t_build_round(void) {
 	add_text(tr("soundprofile_taste_how"), &font_ui_20, true);
 	add_button(list, "soundprofile_keep_this", true, keep_cb, NULL);
 	add_button(list, "soundprofile_cant_tell", false, cant_tell_cb, NULL);
+	if (tc.ladder.taste == TUNE_TASTE_VOCALS) {
+		add_button(list, "soundprofile_skip_question", false, skip_question_cb, NULL);
+	}
 	add_music_controls();
 	t_apply_selected();
 }
@@ -717,8 +919,9 @@ static void build_taste(void) {
 	}
 	wz.music_was_playing = false;
 	memset(wz.tastes, 0, sizeof(wz.tastes));
+	wz.inconsistent = 0;
 	tc.index = 0;
-	tune_ladder_start(&tc.ladder, TASTE_ORDER[0]);
+	tune_ladder_start(&tc.ladder, TASTE_ORDER[0], (tune_type_t)wz.type);
 	t_build_round();
 }
 
@@ -820,6 +1023,8 @@ static void review_refresh(void) {
 	profilepage_eq_bars_set(rv.bars, now.eq_tenths);
 }
 
+#define STRENGTH_STEPS (TUNE_STRENGTH_MAX / 10 + 1)
+
 static void strength_moved_cb(lv_event_t *e) {
 	(void)e;
 	wz.strength = (int)lv_slider_get_value(rv.strength_slider) * 10;
@@ -836,6 +1041,12 @@ static void bind_cb(lv_event_t *e) {
 	wz.bind = lv_obj_has_state(rv.bind_switch, LV_STATE_CHECKED);
 }
 
+static void balance_cb(lv_event_t *e) {
+	(void)e;
+	wz.apply_balance = lv_obj_has_state(rv.balance_switch, LV_STATE_CHECKED);
+	review_refresh();
+}
+
 static void do_save(void *user) {
 	(void)user;
 	sound_profile_t p;
@@ -847,6 +1058,7 @@ static void do_save(void *user) {
 	p.hearing = wz.hearing;
 	memcpy(p.tastes, wz.tastes, sizeof(p.tastes));
 	p.strength = wz.strength;
+	p.balance_ok = wz.apply_balance;
 	if (!soundprofile_save(&p)) {
 		toast_error("soundprofile_cannot_save");
 		return;
@@ -875,37 +1087,80 @@ static void save_cb(lv_event_t *e) {
 	do_save(NULL);
 }
 
+// "Off", "Light", "Medium" for warmth and space; "Wider" for speakers.
+static const char *level_word(tune_taste_t taste, int step) {
+	if (step <= 0) {
+		return tr("soundprofile_level_off");
+	}
+	if (taste == TUNE_TASTE_SPACE && wz.type == TUNE_TYPE_SPEAKERS) {
+		return tr("soundprofile_level_wider");
+	}
+	return tr(step == 1 ? "soundprofile_level_light" : "soundprofile_level_medium");
+}
+
 static void build_review(void) {
 	add_step_header();
 	add_text(tr("soundprofile_review_title"), &font_ui_24, false);
 
-	// The last A/B round left whichever option was showing in place; the
-	// review hears, and saves, exactly what was chosen.
+	// The last A/B round left whichever option was showing in place, at the
+	// held level; the review hears, and saves, exactly what was chosen, at the
+	// equaliser's normal level.
 	apply_tastes(wz.tastes);
 	sound_settings_t now;
 	soundprofile_capture(&now);
 	rv.bars = profilepage_eq_bars(list, now.eq_tenths);
 	add_text(tr("soundprofile_bars_caption"), &font_ui_20, true);
 
-	// What was chosen, in words.
-	static const char *const STEP_WORD[] = {"-1", "0", "+1", "+2"};
+	// What was chosen, in words and decibels.
 	char text[400];
-	snprintf(text, sizeof(text), tr("soundprofile_review_choices"), STEP_WORD[wz.tastes[TUNE_TASTE_BASS] + 1],
-			 STEP_WORD[wz.tastes[TUNE_TASTE_TREBLE] + 1], STEP_WORD[wz.tastes[TUNE_TASTE_VOCALS] + 1],
-			 STEP_WORD[wz.tastes[TUNE_TASTE_WARMTH] + 1], STEP_WORD[wz.tastes[TUNE_TASTE_SPACE] + 1]);
+	snprintf(text, sizeof(text), tr("soundprofile_review_choices"),
+			 wz.tastes[TUNE_TASTE_BASS] * tune_taste_step_tenths(TUNE_TASTE_BASS) / 10,
+			 wz.tastes[TUNE_TASTE_TREBLE] * tune_taste_step_tenths(TUNE_TASTE_TREBLE) / 10,
+			 wz.tastes[TUNE_TASTE_VOCALS] * tune_taste_step_tenths(TUNE_TASTE_VOCALS) / 10);
 	add_text(text, &font_ui_22, true);
+	snprintf(text, sizeof(text), tr("soundprofile_review_effects"),
+			 level_word(TUNE_TASTE_WARMTH, wz.tastes[TUNE_TASTE_WARMTH]),
+			 level_word(TUNE_TASTE_SPACE, wz.tastes[TUNE_TASTE_SPACE]));
+	add_text(text, &font_ui_22, true);
+	if (wz.inconsistent >= 2) {
+		add_text(tr("soundprofile_review_inconsistent"), &font_ui_20, true);
+	}
 
 	if (wz.hearing.done) {
-		settingsrow_slider(list, "soundprofile_strength", 11, &rv.strength_value, &rv.strength_slider,
-						   strength_moved_cb);
-		lv_slider_set_value(rv.strength_slider, wz.strength / 10, LV_ANIM_OFF);
-		lv_label_set_text_fmt(rv.strength_value, "%d %%", wz.strength);
-		lv_obj_add_event_cb(rv.strength_slider, strength_released_cb, LV_EVENT_RELEASED, NULL);
-		add_text(tr("soundprofile_strength_note"), &font_ui_20, true);
-		if (now.balance_on && now.balance) {
-			snprintf(text, sizeof(text), tr("soundprofile_review_balance"), now.balance < 0 ? 'L' : 'R',
-					 abs(now.balance) / 10, abs(now.balance) % 10);
-			add_text(text, &font_ui_20, true);
+		// The correction at full strength, to know whether there is any.
+		int curve[10];
+		tune_hearing_curve(&wz.hearing, TUNE_STRENGTH_MAX, curve);
+		bool any = false;
+		for (int b = 0; b < 10; b++) {
+			any = any || curve[b] != 0;
+		}
+		if (any) {
+			settingsrow_slider(list, "soundprofile_strength", STRENGTH_STEPS, &rv.strength_value,
+							   &rv.strength_slider, strength_moved_cb);
+			lv_slider_set_value(rv.strength_slider, wz.strength / 10, LV_ANIM_OFF);
+			lv_label_set_text_fmt(rv.strength_value, "%d %%", wz.strength);
+			lv_obj_add_event_cb(rv.strength_slider, strength_released_cb, LV_EVENT_RELEASED, NULL);
+			add_text(tr("soundprofile_strength_note"), &font_ui_20, true);
+		} else {
+			add_text(tr("soundprofile_review_no_correction"), &font_ui_20, true);
+		}
+
+		// A balance suggestion only when the ears clearly differ, and only
+		// applied if the listener turns it on.
+		tune_result_t r;
+		tune_build(&wz.hearing, wz.tastes, (tune_type_t)wz.type, wz.strength, &r);
+		if (r.balance_tenths != 0) {
+			static char balance_row[160]; // the row keeps the text it was given
+			int b = r.balance_tenths;
+			snprintf(balance_row, sizeof(balance_row), tr("soundprofile_balance_suggest"), b < 0 ? 'L' : 'R',
+					 abs(b) / 10, abs(b) % 10);
+			settingsrow_toggle(list, balance_row, &rv.balance_switch, balance_cb);
+			if (wz.apply_balance) {
+				lv_obj_add_state(rv.balance_switch, LV_STATE_CHECKED);
+			}
+		}
+		if (wz.false_taps >= 3) {
+			add_text(tr("soundprofile_review_guessing"), &font_ui_20, true);
 		}
 	}
 	if (now.peq_on || now.mseb_on) {
@@ -959,6 +1214,9 @@ static void show_step(step_t step) {
 	}
 	// Back before the listening choices: those were only being tried out, so
 	// the sound returns to how it was until they are made again.
+	if (step != STEP_TASTE) {
+		eq_hold_pregain(false, 0); // the A/B's matched level is for the A/B only
+	}
 	if (step < STEP_TASTE && wz.start_changed) {
 		soundprofile_apply_settings(&wz.start);
 		wz.start_changed = false;

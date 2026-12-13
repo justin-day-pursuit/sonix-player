@@ -7,7 +7,7 @@
 // Test tones for the hearing check
 // ---------------------------------------------------------------------------
 //
-// A soft beeping tone -- a quarter of a second on, a quarter off -- at one
+// A soft beeping tone -- a quarter of a second on, then a random gap -- at one
 // pitch, in one ear or both, at a level the setup page chooses. Beeps rather
 // than a steady tone because a pulsing sound is much easier to notice at the
 // edge of hearing, which is why hearing tests use them.
@@ -44,10 +44,28 @@ bool tonegen_failed(void);
 // Any thread.
 void tonegen_set(int freq_hz, int ear, int level_tenths, bool on);
 
-// How many beeps have started since tonegen_set() last changed the pitch or
-// the ear, and the level of the latest one. The page raises the level one step
-// per beep and, when the listener taps, records the level they heard.
+// How many audible beeps have started since tonegen_set() last changed the
+// pitch or the ear. The page raises the level one step per beep.
 int tonegen_beeps(void);
-int tonegen_last_beep_level(void);
+
+// The beeps are not evenly spaced: the gap after each one is random (a quarter
+// to two-thirds of a second), so a listener cannot tap on a rhythm. And every
+// eight to ten beeps one slot is silent -- a "catch" -- so a tap in a silent
+// slot shows the listener is guessing. Each slot is logged with the moment it
+// reaches the output.
+typedef struct {
+	unsigned onset_ms; // on tonegen_now_ms()'s clock, when the slot is heard
+	int level;		   // tenths of a dB below full scale
+	bool catch_slot;   // a silent slot: nothing was played
+	int beep_no;	   // tonegen_beeps() as this slot began
+} tone_slot_t;
+
+// A millisecond clock shared with the logged slots, for timing a tap.
+unsigned tonegen_now_ms(void);
+
+// The slot a tap at `tap_ms` answers: the latest one that began at least
+// `min_delay_ms` and at most `max_delay_ms` before the tap. False when none
+// fits (a tap too soon after the last beep, or long after it).
+bool tonegen_slot_for_tap(unsigned tap_ms, int min_delay_ms, int max_delay_ms, tone_slot_t *out);
 
 #endif /* TONEGEN_H */

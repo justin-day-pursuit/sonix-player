@@ -296,37 +296,76 @@ the current sound into it, change its hearing-correction strength, run the
 setup again or delete it.
 
 **Guided setup**, in the spirit of Soundcore's HearID. In a few minutes it
-builds a profile for the listener and the device they are using:
+builds a profile for the listener and the device they are using. Its numbers
+come from a literature review, kept in
+[`docs/sound-tuning-research.md`](docs/sound-tuning-research.md), which says
+which values are backed by a study and which are judgement calls.
 
 1. It detects the output and asks what kind of device it is (earbuds,
    headphones, or speaker/amplifier).
 2. The listener sets their usual volume on a song they know.
-3. Hearing check, for headphones and earbuds only. Soft pulsed beeps at 250 Hz
-   to 8 kHz rise in each ear until the listener taps. Each pitch is measured
-   twice, and three times if the two answers disagree. The results are
-   compared with the ISO 226 threshold curve and with the listener's own
-   median, so the headphones' loudness and the volume cancel out. The pitches
-   they needed louder are lifted by half the difference (the half-gain rule
-   hearing-aid fitting starts from), capped at 4 to 9 dB, and never cut. A
-   left/right difference of 3 dB or more becomes a balance correction of half
-   that difference. The tones bypass every effect (`tonegen.c`).
+3. An optional hearing check (headphones and earbuds only, about three
+   minutes). The tones bypass every effect (`tonegen.c`).
+   - **Warm-up:** a few clear beeps measure how quickly the listener taps, so
+     each tap is credited to the beep it answers.
+   - **Each pitch, 250 Hz to 8 kHz, each ear:** soft pulsed beeps rise in one
+     coarse pass, then three fine 2.5 dB passes combined by their median. One
+     more pass runs if they spread over 10 dB, and the pitch is left out if
+     they still disagree.
+   - **Guessing:** the gaps between beeps are random, and silent "catch" slots
+     reveal guessing; a tap in silence restarts the pass.
+   - **Volume:** a change of volume restarts the check.
 4. Listening choices on the listener's own music: blind A/B ("Option 1" or
-   "Option 2", the sides picked at random) for bass, treble, vocals, warmth
-   (Harmonic) and space (crossfeed on headphones, stereo width on speakers).
-   Each choice takes at most two questions.
-5. Review: the curve, a strength slider for the hearing correction, a name,
-   and "use automatically for this output".
+   "Option 2", the sides picked at random), in this order:
+   - bass (3 dB steps, -3 to +9 dB);
+   - treble (3 dB, -6 to +3 dB);
+   - warmth (a gentle tilt: fuller low-mids, slightly softer top);
+   - space: off or the two classic crossfeed tunings on headphones, slightly
+     wider stereo on speakers;
+   - vocals (3 dB around 3 kHz, skippable).
 
-The arithmetic is in `src/system/audio/soundtune.c`, and its constants are
-explained where they are defined. To test it on a computer:
+   How the questions run:
+   - Each choice climbs while the bigger change keeps winning. A first "can't
+     tell" is retried at twice the step.
+   - The deciding question is repeated with the sides swapped. If the answer
+     changes, the smaller change is kept.
+   - Both options of every pair play at matched loudness. The equaliser
+     normally turns itself down by its biggest boost, which would make the
+     boosted option quieter. During the A/B the setup holds that trim instead
+     (`eq_hold_pregain`): both options share one clip guard, and the louder one
+     is turned down to the quieter.
+5. Review: the curve, the choices in decibels, a 0-150 % strength slider for
+   the hearing correction, an opt-in balance suggestion, a name, and "use
+   automatically for this output".
+
+How the hearing results become EQ (`src/system/audio/soundtune.c`):
+
+- **Reference:** results are compared with the free-field threshold curve and
+  with the listener's own 500 Hz-2 kHz median, so the headphones' loudness and
+  the volume cancel out.
+- **Dead-band:** differences under 10 dB (15 dB at 250 Hz and 8 kHz) are
+  treated as measurement noise.
+- **Boost:** about a third of the remainder (`0.3 x`, after NAL-R's 0.31 and
+  music-listening studies), capped at +3 dB at 250 Hz, +4 at 500 Hz and +6 dB
+  from 1 to 8 kHz. Nothing is ever cut.
+- **Room noise:** a 250 Hz result far worse than 500 Hz is treated as room
+  noise and ignored.
+- **Balance:** suggested only for a consistent left/right difference of 10 dB
+  or more, at 17 % of it (3 dB at most), and applied only if the listener
+  turns it on.
+- **Combined limit:** hearing correction and taste together lift a band by
+  9 dB at most.
+
+The results describe this pair of headphones on these ears, so they belong
+with the profile for that output. The engine EQ is stereo-linked, so the curve
+is the average of both ears. This is a listening aid, not a medical hearing
+test. The Harmonic Controller is no longer one of the choices (warmth is now
+a tilt) and stays where the listener set it. To test the arithmetic on a
+computer:
 
 ```bash
-cc -I sonix-player -o /tmp/test-soundtune tools/test-soundtune.c sonix-player/src/system/audio/soundtune.c && /tmp/test-soundtune
+cc -I sonix-player -o /tmp/test-soundtune tools/test-soundtune.c sonix-player/src/system/audio/soundtune.c -lm && /tmp/test-soundtune
 ```
-
-The engine EQ is stereo-linked, so a difference between the ears becomes
-balance and the curve is the average of both ears. This is a listening aid,
-not a medical hearing test.
 
 **Automatic switching by output.** Each output can have its own profile. Every
 Bluetooth device is told apart by its address and every USB DAC by its name.

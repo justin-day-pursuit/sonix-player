@@ -94,7 +94,8 @@ typedef struct {
 	bool tuned;
 	tune_hearing_t hearing;
 	int tastes[TUNE_TASTES];
-	int strength; // percent of the hearing correction applied
+	int strength;	 // percent of the hearing correction applied, 0..150
+	bool balance_ok; // the listener accepted the suggested balance
 } sound_profile_t;
 
 // What kind of output a route is.
@@ -132,10 +133,12 @@ void soundprofile_apply_settings(const sound_settings_t *s);
 bool soundprofile_settings_equal(const sound_settings_t *a, const sound_settings_t *b);
 
 // Lays what the guided setup decided (soundtune.h) over `base`: the graphic EQ
-// curve, balance, Harmonic level, and crossfeed or soundfield. Everything else
-// -- the parametric EQ with its headphone correction, MSEB, the DAC filter --
-// stays as it is in `base`.
-void soundprofile_compose(const sound_settings_t *base, const tune_result_t *r, sound_settings_t *out);
+// curve, crossfeed or soundfield, and -- only with `apply_balance`, when the
+// listener has agreed to the suggestion -- the balance. Everything else (the
+// parametric EQ with its headphone correction, MSEB, Harmonic, mono, the DAC
+// filter) stays as it is in `base`.
+void soundprofile_compose(const sound_settings_t *base, const tune_result_t *r, bool apply_balance,
+						  sound_settings_t *out);
 
 // ---- profile files ----
 

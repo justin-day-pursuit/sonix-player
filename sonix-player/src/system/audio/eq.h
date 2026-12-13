@@ -190,6 +190,16 @@ int peq_response_tenths(int freq, int sample_rate);
 // little from the one reported here.
 int eq_auto_headroom_tenths(void);
 
+// For the guided sound setup's A/B comparisons. Normally the graphic EQ's level
+// drops by its biggest boost (the automatic headroom above), so of two options
+// the one with more boost plays QUIETER overall, and a listener comparing them
+// hears a loudness difference rather than the tone. While held, that automatic
+// part is replaced by `tenths` (never above 0), which the setup chooses so both
+// options of a pair keep their clip guard and play at matched loudness. The
+// parametric's own guard stays underneath. Runs even with every EQ off, so a
+// flat option is turned down too. Pass false to give the level back.
+void eq_hold_pregain(bool on, int tenths);
+
 // ---------------------------------------------------------------------------
 // MSEB: the stock player's MageSound tuning, rebuilt on the same biquad
 // engine (the original drives a bank of fixed filters from named sliders --

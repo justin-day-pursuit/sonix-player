@@ -392,7 +392,8 @@ bool soundprofile_settings_equal(const sound_settings_t *a, const sound_settings
 	return true;
 }
 
-void soundprofile_compose(const sound_settings_t *base, const tune_result_t *r, sound_settings_t *out) {
+void soundprofile_compose(const sound_settings_t *base, const tune_result_t *r, bool apply_balance,
+						  sound_settings_t *out) {
 	*out = *base;
 	bool any = false;
 	for (int b = 0; b < EQ_BANDS; b++) {
@@ -401,17 +402,15 @@ void soundprofile_compose(const sound_settings_t *base, const tune_result_t *r, 
 	}
 	out->eq_on = any; // a flat curve needs no equaliser running
 
-	out->balance_on = r->balance_tenths != 0;
-	out->balance = r->balance_tenths;
-
-	out->harmonic_on = r->harmonic_level > 0;
-	if (r->harmonic_level > 0) {
-		out->harmonic_level = r->harmonic_level;
+	if (apply_balance) {
+		out->balance_on = r->balance_tenths != 0;
+		out->balance = r->balance_tenths;
 	}
 
 	out->crossfeed_on = r->crossfeed_level > 0;
 	if (r->crossfeed_level > 0) {
 		out->crossfeed_level = r->crossfeed_level;
+		out->crossfeed_cutoff = r->crossfeed_cutoff;
 	}
 
 	out->soundfield_on = r->soundfield_width != SOUNDFIELD_WIDTH_DEFAULT;
@@ -662,6 +661,8 @@ bool soundprofile_load(const char *name, sound_profile_t *p) {
 		} else if (IS("tuning", "strength")) {
 			p->tuned = true;
 			p->strength = iv;
+		} else if (IS("tuning", "balance")) {
+			p->balance_ok = iv != 0;
 		} else if (IS("tuning", "tastes")) {
 			p->tuned = true;
 			parse_list(v, p->tastes, TUNE_TASTES);
@@ -712,8 +713,8 @@ bool soundprofile_save(const sound_profile_t *p) {
 	fprintf(f, "\n[harmonic]\nenabled = %d\nlevel = %d\n", s->harmonic_on, s->harmonic_level);
 	fprintf(f, "\n[dac]\nfilter = %d\n", s->dac_filter);
 	if (p->tuned) {
-		fprintf(f, "\n[tuning]\n# what the guided setup chose: steps of bass, treble, vocals, warmth, space\n");
-		fprintf(f, "strength = %d\n", p->strength);
+		fprintf(f, "\n[tuning]\n# what the guided setup chose: steps of bass, treble, warmth, space, vocals\n");
+		fprintf(f, "strength = %d\nbalance = %d\n", p->strength, p->balance_ok);
 		write_list(f, "tastes", p->tastes, TUNE_TASTES);
 	}
 	if (p->hearing.done) {
